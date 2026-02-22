@@ -1,0 +1,286 @@
+/**
+ * Skill Invocation API — Fastify REST Server
+ * 
+ * Endpoints:
+ *   GET  /skills                → list all available skills
+ *   GET  /skills/:id            → skill detail + content + token count
+ *   POST /skills/:id/load       → load skill into active context
+ *   POST /skills/route          → task → suggested skills with confidence
+ *   GET  /context/manifest      → current context state
+ *   DELETE /context             → clear context
+ *   GET  /health                → health check (all subsystems)
+ */
+
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import 'dotenv/config';
+
+import { listSkills, getSkill, discoverSkills } from '../skills/discovery.js';
+import { loadSkill, unloadSkill, clearContext, getManifest, addDocToScope, removeDocFromScope } from '../skills/context.js';
+import { routeTask, clearRoutingCache } from '../skills/router.js';
+import { healthCheck as qdrantHealth } from '../db/qdrant.js';
+import { healthCheck as pgHealth } from '../db/postgres.js';
+import { getProviderStatus } from '../router/model-router.js';
+
+const app = Fastify({ logger: true });
+
+// CORS — reflect any origin (local-only API, never exposed to network)
+await app.register(cors, {
+    origin: true,
+    methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+});
+
+// ─── Health ─────────────────────────────────────────────────────────────────
+
+app.get('/health', async () => {
+    const [qdrant, pg] = await Promise.all([qdrantHealth(), pgHealth()]);
+    const providers = getProviderStatus();
+
+    return {
+        status: qdrant && pg ? 'healthy' : 'degraded',
+        subsystems: {
+            qdrant: qdrant ? 'up' : 'down',
+            postgres: pg ? 'up' : 'down',
+            providers: providers.map(p => ({
+                name: p.name,
+                status: p.available ? 'up' : 'down',
+            })),
+        },
+        timestamp: new Date().toISOString(),
+    };
+});
+
+// ─── Skills ─────────────────────────────────────────────────────────────────
+
+app.get('/skills', async () => {
+    const skills = await listSkills();
+    return {
+        count: skills.length,
+        skills: skills.map(s => ({
+            id: s.id,
+            name: s.name,
+            description: s.description.slice(0, 200),
+            token_count: s.tokenCount,
+        })),
+    };
+});
+
+app.get('/skills/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const skill = await getSkill(id);
+
+    if (!skill) {
+        reply.status(404);
+        return { error: `Skill '${id}' not found` };
+    }
+
+    return {
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        token_count: skill.tokenCount,
+        content: skill.content,
+        path: skill.path,
+    };
+});
+
+app.post('/skills/:id/load', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const result = await loadSkill(id);
+
+    if (!result) {
+        reply.status(404);
+        return { error: `Skill '${id}' not found` };
+    }
+
+    if (result.alreadyLoaded) {
+        return {
+            status: 'already_loaded',
+            skill: result.skill,
+            manifest: result.manifest,
+        };
+    }
+
+    if (!result.loaded) {
+        reply.status(409);
+        return {
+            status: 'token_budget_exceeded',
+            message: `Loading '${id}' (${result.skill?.tokenCount} tokens) would exceed the ${result.manifest.token_limit} token limit`,
+            current_usage: result.manifest.token_count,
+            manifest: result.manifest,
+        };
+    }
+
+    return {
+        status: 'loaded',
+        skill: result.skill,
+        manifest: result.manifest,
+    };
+});
+
+app.delete('/skills/:id/unload', async (request) => {
+    const { id } = request.params as { id: string };
+    const removed = unloadSkill(id);
+    return {
+        status: removed ? 'unloaded' : 'not_loaded',
+        manifest: getManifest(),
+    };
+});
+
+app.post('/skills/route', async (request) => {
+    const { task, limit, min_confidence } = request.body as {
+        task: string;
+        limit?: number;
+        min_confidence?: number;
+    };
+
+    if (!task) {
+        return { error: 'task field is required' };
+    }
+
+    const results = await routeTask(task, {
+        limit: limit || 5,
+        minConfidence: min_confidence || 0.3,
+    });
+
+    return {
+        task,
+        suggestions: results,
+        count: results.length,
+    };
+});
+
+// ─── Context ────────────────────────────────────────────────────────────────
+
+app.get('/context/manifest', async () => {
+    return getManifest();
+});
+
+app.delete('/context', async () => {
+    clearContext();
+    clearRoutingCache();
+    return {
+        status: 'cleared',
+        manifest: getManifest(),
+    };
+});
+
+app.post('/context/docs', async (request) => {
+    const { path } = request.body as { path: string };
+    if (!path) {
+        return { error: 'path field is required' };
+    }
+    addDocToScope(path);
+    return {
+        status: 'added',
+        doc: path,
+        manifest: getManifest(),
+    };
+});
+
+app.delete('/context/docs', async (request) => {
+    const { path } = request.body as { path: string };
+    if (!path) {
+        return { error: 'path field is required' };
+    }
+    const removed = removeDocFromScope(path);
+    return {
+        status: removed ? 'removed' : 'not_found',
+        manifest: getManifest(),
+    };
+});
+
+// ─── Chat ───────────────────────────────────────────────────────────────────
+
+import { pipelineEvents, type PipelineEvent } from './events.js';
+
+app.post('/chat', async (request) => {
+    const { message, tenant_id, framework, history, thinking } = request.body as {
+        message: string;
+        tenant_id?: string;
+        framework?: string;
+        history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        thinking?: boolean;
+    };
+
+    if (!message) {
+        return { error: 'message field is required' };
+    }
+
+    pipelineEvents.emit_event({ type: 'info', step: 'chat', message: 'Chat request sent' });
+
+    const { chat } = await import('./chat.js');
+
+    const startTime = Date.now();
+    pipelineEvents.emit_event({ type: 'info', step: 'embed', message: thinking ? 'Thinking... (budget: 10k tokens)' : 'Embedding message...' });
+
+    const response = await chat({
+        message,
+        tenantId: tenant_id || 'firmscribe',
+        framework,
+        history,
+        thinking,
+    });
+
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    pipelineEvents.emit_event({
+        type: 'success',
+        step: 'respond',
+        message: `Response received (${elapsed}s)`,
+    });
+
+    return response;
+});
+
+// ─── SSE Events ─────────────────────────────────────────────────────────────
+
+app.get('/events', (request, reply) => {
+    reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+    });
+
+    const handler = (event: PipelineEvent) => {
+        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+
+    pipelineEvents.on('pipeline', handler);
+
+    // Keep-alive ping every 15s
+    const keepAlive = setInterval(() => {
+        reply.raw.write(': ping\n\n');
+    }, 15000);
+
+    request.raw.on('close', () => {
+        pipelineEvents.off('pipeline', handler);
+        clearInterval(keepAlive);
+    });
+});
+
+// ─── Start ──────────────────────────────────────────────────────────────────
+
+const PORT = parseInt(process.env.API_PORT || '3000', 10);
+
+export async function startServer() {
+    // Pre-discover skills on startup
+    console.log('Discovering skills...');
+    const skills = await discoverSkills();
+    console.log(`Found ${skills.size} skills`);
+
+    await app.listen({ port: PORT, host: '0.0.0.0' });
+    console.log(`API server running on http://localhost:${PORT}`);
+    return app;
+}
+
+// Run if executed directly
+if (process.argv[1]?.includes('server')) {
+    startServer().catch(err => {
+        console.error('Failed to start server:', err);
+        process.exit(1);
+    });
+}
+
+export { app };

@@ -2,11 +2,13 @@ import { useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, type Manifest, type ChatResponse } from '../api';
+import ActivityLog from './ActivityLog';
 
 interface ChatMessage {
     id: string;
     role: 'user' | 'assistant';
     content: string;
+    thinking?: string;
     sources?: ChatResponse['sources'];
     context?: ChatResponse['context'];
     model?: string;
@@ -24,6 +26,10 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
+    const [thinkingEnabled, setThinkingEnabled] = useState(() => {
+        const stored = localStorage.getItem('amomitto-thinking');
+        return stored !== null ? stored === 'true' : true; // default ON for GRC
+    });
     const scrollRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -33,6 +39,11 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
     }, [messages]);
+
+    // Persist thinking toggle
+    useEffect(() => {
+        localStorage.setItem('amomitto-thinking', String(thinkingEnabled));
+    }, [thinkingEnabled]);
 
     const sendMessage = async () => {
         const text = input.trim();
@@ -50,12 +61,13 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
         setSending(true);
 
         try {
-            const response = await api.chat(text, tenantId);
+            const response = await api.chat(text, tenantId, thinkingEnabled);
 
             const assistantMsg: ChatMessage = {
                 id: crypto.randomUUID(),
                 role: 'assistant',
                 content: response.reply,
+                thinking: response.thinking,
                 sources: response.sources,
                 context: response.context,
                 model: response.model,
@@ -81,14 +93,26 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
 
     return (
         <div className="glass-panel w-[380px] shrink-0 flex flex-col overflow-hidden">
-            {/* Header */}
+            {/* Header with thinking toggle */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
-                    Chat
-                </span>
-                <span className="text-[10px] text-text-tertiary font-mono">
-                    @grc
-                </span>
+                <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
+                        Chat
+                    </span>
+                    <span className="text-[10px] text-text-tertiary font-mono">
+                        @grc
+                    </span>
+                </div>
+                <button
+                    onClick={() => setThinkingEnabled(!thinkingEnabled)}
+                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium transition-all ${thinkingEnabled
+                            ? 'bg-accent/20 text-accent border border-accent/30'
+                            : 'bg-white/[0.04] text-text-tertiary border border-white/[0.06]'
+                        }`}
+                    title={thinkingEnabled ? 'Extended thinking ON — shows reasoning process' : 'Extended thinking OFF — faster responses'}
+                >
+                    🧠 Thinking: {thinkingEnabled ? 'ON' : 'OFF'}
+                </button>
             </div>
 
             {/* Messages */}
@@ -106,9 +130,17 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
                 {messages.map(msg => (
                     <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                         <div className={`max-w-[90%] ${msg.role === 'user'
-                                ? 'bg-accent/20 border border-accent/30 rounded-2xl rounded-br-md px-4 py-2.5'
-                                : 'glass-card px-4 py-3'
+                            ? 'bg-accent/20 border border-accent/30 rounded-2xl rounded-br-md px-4 py-2.5'
+                            : 'glass-card px-4 py-3'
                             }`}>
+                            {/* Thinking block — collapsible, above response */}
+                            {msg.thinking && (
+                                <ThinkingBlock
+                                    thinking={msg.thinking}
+                                    latencyMs={msg.latencyMs}
+                                />
+                            )}
+
                             {msg.role === 'assistant' ? (
                                 <div className="prose-glass text-[13px]">
                                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -153,12 +185,17 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
                                     <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '150ms' }} />
                                     <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '300ms' }} />
                                 </div>
-                                <span className="text-[11px] text-text-tertiary">Thinking...</span>
+                                <span className="text-[11px] text-text-tertiary">
+                                    {thinkingEnabled ? 'Thinking...' : 'Generating...'}
+                                </span>
                             </div>
                         </div>
                     </div>
                 )}
             </div>
+
+            {/* Activity Log — collapsible pipeline events */}
+            <ActivityLog />
 
             {/* Input Bar */}
             <div className="px-3 pb-3">
@@ -185,6 +222,44 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
         </div>
     );
 }
+
+// ─── Thinking Block ──────────────────────────────────────────────────────────
+
+function ThinkingBlock({ thinking, latencyMs }: { thinking: string; latencyMs?: number }) {
+    const [open, setOpen] = useState(false);
+    const duration = latencyMs ? `${(latencyMs / 1000).toFixed(1)}s` : '';
+
+    return (
+        <div className="mb-3 border-b border-white/[0.06] pb-3">
+            <button
+                onClick={() => setOpen(!open)}
+                className="flex items-center gap-2 text-[10px] text-text-secondary hover:text-text-primary transition-colors w-full"
+            >
+                <span className={`transition-transform duration-200 ${open ? 'rotate-90' : ''}`}>▸</span>
+                <span className="font-medium">🧠 Thinking</span>
+                {duration && (
+                    <span className="text-text-tertiary font-mono ml-auto">
+                        {duration}
+                    </span>
+                )}
+            </button>
+            {open && (
+                <div
+                    className="mt-2 px-3 py-2.5 rounded-lg text-[11px] text-text-secondary leading-relaxed overflow-y-auto max-h-48"
+                    style={{
+                        background: 'rgba(255, 255, 255, 0.02)',
+                        fontFamily: "'SF Mono', Menlo, monospace",
+                        fontStyle: 'italic',
+                    }}
+                >
+                    {thinking}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// ─── Sources Accordion ───────────────────────────────────────────────────────
 
 function SourcesAccordion({ sources }: { sources: ChatResponse['sources'] }) {
     const [open, setOpen] = useState(false);

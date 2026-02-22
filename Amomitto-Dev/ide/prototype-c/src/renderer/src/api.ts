@@ -22,6 +22,7 @@ export interface Manifest {
 
 export interface ChatResponse {
     reply: string;
+    thinking?: string;
     sources: Array<{
         document: string;
         framework: string;
@@ -60,6 +61,11 @@ export const api = {
         return res.json();
     },
 
+    async unloadSkill(id: string): Promise<{ status: string; manifest: Manifest }> {
+        const res = await fetch(`${API_BASE}/skills/${id}/unload`, { method: 'DELETE' });
+        return res.json();
+    },
+
     async getManifest(): Promise<Manifest> {
         const res = await fetch(`${API_BASE}/context/manifest`);
         return res.json();
@@ -70,11 +76,29 @@ export const api = {
         return res.json();
     },
 
-    async chat(message: string, tenantId: string): Promise<ChatResponse> {
+    async addDoc(path: string): Promise<{ status: string; doc: string; manifest: Manifest }> {
+        const res = await fetch(`${API_BASE}/context/docs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path }),
+        });
+        return res.json();
+    },
+
+    async removeDoc(path: string): Promise<{ status: string; manifest: Manifest }> {
+        const res = await fetch(`${API_BASE}/context/docs`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path }),
+        });
+        return res.json();
+    },
+
+    async chat(message: string, tenantId: string, thinking?: boolean): Promise<ChatResponse> {
         const res = await fetch(`${API_BASE}/chat`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message, tenant_id: tenantId }),
+            body: JSON.stringify({ message, tenant_id: tenantId, thinking }),
         });
         return res.json();
     },

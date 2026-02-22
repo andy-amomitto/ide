@@ -68,7 +68,7 @@ export default function App() {
             <div className="flex-1 p-2 pt-0 overflow-hidden">
                 <Group orientation="horizontal" className="h-full">
                     {/* Left Sidebar — Skills + Outputs + Integrations */}
-                    <Panel defaultSize={20} minSize={16} maxSize={35}>
+                    <Panel defaultSize="20%" minSize="16%" maxSize="35%">
                         <div className="flex flex-col gap-[1px] h-full overflow-hidden">
                             <SkillsPanel
                                 manifest={manifest}
@@ -84,7 +84,7 @@ export default function App() {
                     </Panel>
                     <Separator className="resize-handle" />
                     {/* Document Canvas — center */}
-                    <Panel defaultSize={52} minSize={30}>
+                    <Panel defaultSize="52%" minSize="30%">
                         <DocumentCanvas
                             selectedDoc={selectedDoc}
                             onSelectDoc={setSelectedDoc}
@@ -94,7 +94,7 @@ export default function App() {
                     </Panel>
                     <Separator className="resize-handle" />
                     {/* Chat Panel — right */}
-                    <Panel defaultSize={28} minSize={22} maxSize={45}>
+                    <Panel defaultSize="28%" minSize="22%" maxSize="45%">
                         <ChatPanel
                             tenantId={workspace.tenant_id}
                             manifest={manifest}

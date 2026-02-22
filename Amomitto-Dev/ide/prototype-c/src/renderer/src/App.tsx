@@ -65,44 +65,46 @@ export default function App() {
             />
 
             {/* Main Content Area — Analyst view */}
-            <Group direction="horizontal" style={{ height: 'calc(100vh - 88px)' }}>
-                {/* Left Sidebar — Skills + Outputs + Integrations */}
-                <Panel defaultSize={20} minSize={16} maxSize={35} style={{ overflow: 'hidden' }}>
-                    <div className="flex flex-col gap-[1px] h-full overflow-hidden">
-                        <SkillsPanel
+            <div className="flex-1 p-2 pt-0 overflow-hidden">
+                <Group orientation="horizontal" className="h-full">
+                    {/* Left Sidebar — Skills + Outputs + Integrations */}
+                    <Panel defaultSize={20} minSize={16} maxSize={35}>
+                        <div className="flex flex-col gap-[1px] h-full overflow-hidden">
+                            <SkillsPanel
+                                manifest={manifest}
+                                onRefresh={refreshManifest}
+                                onSelectDoc={setSelectedDoc}
+                            />
+                            <OutputsPanel
+                                tenantId={workspace.tenant_id}
+                                onOpenFile={setSelectedDoc}
+                            />
+                            <IntegrationsPanel />
+                        </div>
+                    </Panel>
+                    <Separator className="resize-handle" />
+                    {/* Document Canvas — center */}
+                    <Panel defaultSize={52} minSize={30}>
+                        <DocumentCanvas
+                            selectedDoc={selectedDoc}
+                            onSelectDoc={setSelectedDoc}
                             manifest={manifest}
                             onRefresh={refreshManifest}
-                            onSelectDoc={setSelectedDoc}
                         />
-                        <OutputsPanel
+                    </Panel>
+                    <Separator className="resize-handle" />
+                    {/* Chat Panel — right */}
+                    <Panel defaultSize={28} minSize={22} maxSize={45}>
+                        <ChatPanel
                             tenantId={workspace.tenant_id}
-                            onOpenFile={setSelectedDoc}
+                            manifest={manifest}
+                            onRefresh={refreshManifest}
+                            framework={workspace.framework}
+                            clientName={workspace.client_name}
                         />
-                        <IntegrationsPanel />
-                    </div>
-                </Panel>
-                <Separator style={{ width: '4px', background: 'rgba(255,255,255,0.06)', cursor: 'col-resize' }} />
-                {/* Document Canvas — center */}
-                <Panel defaultSize={52} minSize={30}>
-                    <DocumentCanvas
-                        selectedDoc={selectedDoc}
-                        onSelectDoc={setSelectedDoc}
-                        manifest={manifest}
-                        onRefresh={refreshManifest}
-                    />
-                </Panel>
-                <Separator style={{ width: '4px', background: 'rgba(255,255,255,0.06)', cursor: 'col-resize' }} />
-                {/* Chat Panel — right */}
-                <Panel defaultSize={28} minSize={22} maxSize={45}>
-                    <ChatPanel
-                        tenantId={workspace.tenant_id}
-                        manifest={manifest}
-                        onRefresh={refreshManifest}
-                        framework={workspace.framework}
-                        clientName={workspace.client_name}
-                    />
-                </Panel>
-            </Group>
+                    </Panel>
+                </Group>
+            </div>
 
             {/* Manifest Bar — 40px */}
             <ManifestBar

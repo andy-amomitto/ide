@@ -4,10 +4,11 @@
   "description": "Amomitto GRC Analyst — macOS glass UI desktop app",
   "main": "./out/main/index.js",
   "scripts": {
+    "start": "concurrently --kill-others-on-fail --names backend,electron --prefix-colors blue,green \"cd .. && tsx watch src/api/server.ts\" \"sleep 3 && electron-vite dev\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "start": "electron-vite preview",
-    "postinstall": "electron-builder install-app-deps"
+    "preview": "electron-vite preview",
+    "postinstall": "electron-builder install-app-deps && xattr -cr node_modules/electron/dist/Electron.app && chmod +x node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.0",
@@ -15,6 +16,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^9.0.0",
+    "react-resizable-panels": "^4.6.5",
     "remark-gfm": "^4.0.0"
   },
   "devDependencies": {
@@ -24,7 +26,8 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.0",
     "autoprefixer": "^10.4.0",
-    "electron": "^28.2.0",
+    "concurrently": "^9.2.1",
+    "electron": "^40.6.0",
     "electron-builder": "^24.9.1",
     "electron-vite": "^2.0.0",
     "postcss": "^8.4.0",

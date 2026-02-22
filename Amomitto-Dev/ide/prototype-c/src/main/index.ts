@@ -2,11 +2,11 @@
  * Electron Main Process — macOS glass UI shell
  *
  * Vibrancy, auto-launch backend, hiddenInset titlebar.
- * BrowserView management for NotebookLM + Browser tabs.
- * Electron 28 compatible (BrowserView API).
+ * WebContentsView management for NotebookLM + Browser tabs.
+ * Uses contentView.addChildView() API.
  */
 
-import { app, BrowserWindow, BrowserView, globalShortcut, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, globalShortcut, dialog, ipcMain, WebContentsView, session } from 'electron'
 import { join } from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 
@@ -19,26 +19,27 @@ const isDev = process.env.NODE_ENV === 'development' || !!process.env['ELECTRON_
 const CHROME_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
-// ─── BrowserView Management ─────────────────────────────────────────────────
+// ─── WebContentsView Management ──────────────────────────────────────────────
 
 // Cache views by key: "tenantId:type"
-const viewCache = new Map<string, BrowserView>()
+const viewCache = new Map<string, WebContentsView>()
 
 function viewKey(tenantId: string, type: string): string {
   return `${tenantId}:${type}`
 }
 
-function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?: string): BrowserView {
+function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?: string): WebContentsView {
   const key = viewKey(tenantId, type)
   let view = viewCache.get(key)
   if (view) return view
 
   // Per-tenant isolated session
   const partition = `persist:${type}-${tenantId}`
+  const sess = session.fromPartition(partition)
 
-  view = new BrowserView({
+  view = new WebContentsView({
     webPreferences: {
-      partition,
+      session: sess,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -61,14 +62,15 @@ function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?:
 
 function removeAllViews(): void {
   if (!mainWindow) return
-  // Remove all attached BrowserViews
-  const attached = mainWindow.getBrowserViews()
-  for (const view of attached) {
-    mainWindow.removeBrowserView(view)
+  // Remove all attached child views
+  for (const child of [...mainWindow.contentView.children]) {
+    try {
+      mainWindow.contentView.removeChildView(child as WebContentsView)
+    } catch { /* view may not be attached */ }
   }
 }
 
-function setBoundsForView(view: BrowserView): void {
+function setBoundsForView(view: WebContentsView): void {
   if (!mainWindow) return
   const bounds = mainWindow.getContentBounds()
   // 48px workspace bar top, 40px manifest bar bottom
@@ -78,7 +80,6 @@ function setBoundsForView(view: BrowserView): void {
     width: bounds.width,
     height: bounds.height - 48 - 40,
   })
-  view.setAutoResize({ width: true, height: true })
 }
 
 // ─── Window Creation ─────────────────────────────────────────────────────────
@@ -170,7 +171,7 @@ app.whenReady().then(async () => {
     if (!mainWindow) return
     removeAllViews()
     const view = getOrCreateView(tenantId, type, url)
-    mainWindow.addBrowserView(view)
+    mainWindow.contentView.addChildView(view)
     setBoundsForView(view)
   })
 

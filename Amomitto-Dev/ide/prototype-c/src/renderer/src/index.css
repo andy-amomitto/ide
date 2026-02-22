@@ -142,8 +142,15 @@ body {
 /* ─── Connection Dot ───────────────────────────────────────────── */
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.5;
+  }
 }
 
 .dot-live {
@@ -187,18 +194,30 @@ body {
   line-height: 1.7;
 }
 
-.prose-glass h1, .prose-glass h2, .prose-glass h3 {
+.prose-glass h1,
+.prose-glass h2,
+.prose-glass h3 {
   color: white;
   font-weight: 600;
   margin-top: 1.5em;
   margin-bottom: 0.5em;
 }
 
-.prose-glass h1 { font-size: 1.5em; }
-.prose-glass h2 { font-size: 1.25em; }
-.prose-glass h3 { font-size: 1.1em; }
+.prose-glass h1 {
+  font-size: 1.5em;
+}
 
-.prose-glass p { margin-bottom: 0.75em; }
+.prose-glass h2 {
+  font-size: 1.25em;
+}
+
+.prose-glass h3 {
+  font-size: 1.1em;
+}
+
+.prose-glass p {
+  margin-bottom: 0.75em;
+}
 
 .prose-glass code {
   background: rgba(255, 255, 255, 0.08);
@@ -222,12 +241,15 @@ body {
   padding: 0;
 }
 
-.prose-glass ul, .prose-glass ol {
+.prose-glass ul,
+.prose-glass ol {
   padding-left: 1.5em;
   margin-bottom: 0.75em;
 }
 
-.prose-glass li { margin-bottom: 0.25em; }
+.prose-glass li {
+  margin-bottom: 0.25em;
+}
 
 .prose-glass table {
   width: 100%;
@@ -235,7 +257,8 @@ body {
   margin: 0.75em 0;
 }
 
-.prose-glass th, .prose-glass td {
+.prose-glass th,
+.prose-glass td {
   border: 1px solid rgba(255, 255, 255, 0.1);
   padding: 6px 12px;
   text-align: left;
@@ -247,7 +270,9 @@ body {
   font-weight: 600;
 }
 
-.prose-glass strong { color: white; }
+.prose-glass strong {
+  color: white;
+}
 
 .prose-glass blockquote {
   border-left: 3px solid var(--accent);
@@ -286,6 +311,24 @@ body {
   -webkit-app-region: drag;
 }
 
-.drag-region button, .drag-region input, .drag-region select {
+.drag-region button,
+.drag-region input,
+.drag-region select,
+.no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* ─── Resize Handle ────────────────────────────────────────────── */
+
+.resize-handle {
+  width: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: col-resize;
+  transition: background 0.2s ease;
+  flex-shrink: 0;
+}
+
+.resize-handle:hover,
+.resize-handle[data-resize-handle-active] {
+  background: rgba(255, 255, 255, 0.2);
 }

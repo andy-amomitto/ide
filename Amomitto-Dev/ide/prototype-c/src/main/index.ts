@@ -2,10 +2,11 @@
  * Electron Main Process — macOS glass UI shell
  *
  * Vibrancy, auto-launch backend, hiddenInset titlebar.
- * No @electron-toolkit deps (module resolution issue).
+ * BrowserView management for NotebookLM + Browser tabs.
+ * Electron 28 compatible (BrowserView API).
  */
 
-import { app, BrowserWindow, globalShortcut, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, BrowserView, globalShortcut, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 
@@ -13,6 +14,74 @@ let mainWindow: BrowserWindow | null = null
 let backendProcess: ChildProcess | null = null
 
 const isDev = process.env.NODE_ENV === 'development' || !!process.env['ELECTRON_RENDERER_URL']
+
+// Chrome user agent — set BEFORE loadURL on all BrowserViews
+const CHROME_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+
+// ─── BrowserView Management ─────────────────────────────────────────────────
+
+// Cache views by key: "tenantId:type"
+const viewCache = new Map<string, BrowserView>()
+
+function viewKey(tenantId: string, type: string): string {
+  return `${tenantId}:${type}`
+}
+
+function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?: string): BrowserView {
+  const key = viewKey(tenantId, type)
+  let view = viewCache.get(key)
+  if (view) return view
+
+  // Per-tenant isolated session
+  const partition = `persist:${type}-${tenantId}`
+
+  view = new BrowserView({
+    webPreferences: {
+      partition,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  // Set user agent BEFORE loading any URL
+  view.webContents.setUserAgent(CHROME_UA)
+
+  const targetUrl =
+    type === 'notebooklm'
+      ? 'https://notebooklm.google.com'
+      : url || 'about:blank'
+
+  view.webContents.loadURL(targetUrl)
+
+  viewCache.set(key, view)
+  return view
+}
+
+function removeAllViews(): void {
+  if (!mainWindow) return
+  // Remove all attached BrowserViews
+  const attached = mainWindow.getBrowserViews()
+  for (const view of attached) {
+    mainWindow.removeBrowserView(view)
+  }
+}
+
+function setBoundsForView(view: BrowserView): void {
+  if (!mainWindow) return
+  const bounds = mainWindow.getContentBounds()
+  // 48px workspace bar top, 40px manifest bar bottom
+  view.setBounds({
+    x: 0,
+    y: 48,
+    width: bounds.width,
+    height: bounds.height - 48 - 40,
+  })
+  view.setAutoResize({ width: true, height: true })
+}
+
+// ─── Window Creation ─────────────────────────────────────────────────────────
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -47,6 +116,8 @@ function createWindow(): void {
     mainWindow = null
   })
 }
+
+// ─── Backend ─────────────────────────────────────────────────────────────────
 
 async function startBackend(): Promise<void> {
   try {
@@ -87,13 +158,61 @@ async function startBackend(): Promise<void> {
   }
 }
 
+// ─── App Ready ───────────────────────────────────────────────────────────────
+
 app.whenReady().then(async () => {
   await startBackend()
   createWindow()
 
+  // ─── Browser View IPC ────────────────────────────────────────────────
 
+  ipcMain.handle('showBrowserView', (_e, tenantId: string, type: 'notebooklm' | 'browser', url?: string) => {
+    if (!mainWindow) return
+    removeAllViews()
+    const view = getOrCreateView(tenantId, type, url)
+    mainWindow.addBrowserView(view)
+    setBoundsForView(view)
+  })
 
-  // File picker for adding documents to context
+  ipcMain.handle('hideBrowserViews', () => {
+    removeAllViews()
+  })
+
+  ipcMain.handle('navigateBrowser', (_e, tenantId: string, url: string) => {
+    const key = viewKey(tenantId, 'browser')
+    const view = viewCache.get(key)
+    if (view) {
+      view.webContents.setUserAgent(CHROME_UA)
+      view.webContents.loadURL(url)
+    }
+  })
+
+  ipcMain.handle('browserGoBack', (_e, tenantId: string) => {
+    const key = viewKey(tenantId, 'browser')
+    const view = viewCache.get(key)
+    if (view?.webContents.canGoBack()) view.webContents.goBack()
+  })
+
+  ipcMain.handle('browserGoForward', (_e, tenantId: string) => {
+    const key = viewKey(tenantId, 'browser')
+    const view = viewCache.get(key)
+    if (view?.webContents.canGoForward()) view.webContents.goForward()
+  })
+
+  ipcMain.handle('browserReload', (_e, tenantId: string) => {
+    const key = viewKey(tenantId, 'browser')
+    const view = viewCache.get(key)
+    view?.webContents.reload()
+  })
+
+  ipcMain.handle('getBrowserUrl', (_e, tenantId: string) => {
+    const key = viewKey(tenantId, 'browser')
+    const view = viewCache.get(key)
+    return view?.webContents.getURL() || ''
+  })
+
+  // ─── File IPC ────────────────────────────────────────────────────────
+
   ipcMain.handle('openFileDialog', async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       properties: ['openFile', 'multiSelections'],
@@ -104,13 +223,11 @@ app.whenReady().then(async () => {
     return result.canceled ? [] : result.filePaths
   })
 
-  // Read file contents for document viewer
   ipcMain.handle('openFile', async (_e, filePath: string) => {
     const { readFileSync } = await import('fs')
     return readFileSync(filePath)
   })
 
-  // Save file via native dialog
   ipcMain.handle('saveFile', async (_e, defaultName: string, buffer: ArrayBuffer) => {
     const result = await dialog.showSaveDialog(mainWindow!, {
       defaultPath: defaultName,
@@ -121,6 +238,8 @@ app.whenReady().then(async () => {
     writeFileSync(result.filePath, Buffer.from(buffer))
     return true
   })
+
+  // ─── Shortcuts ───────────────────────────────────────────────────────
 
   globalShortcut.register('CommandOrControl+`', () => {
     mainWindow?.webContents.send('toggle-terminal')
@@ -137,7 +256,6 @@ app.on('window-all-closed', () => {
 })
 
 app.on('quit', () => {
-
   if (backendProcess) {
     backendProcess.kill()
     backendProcess = null

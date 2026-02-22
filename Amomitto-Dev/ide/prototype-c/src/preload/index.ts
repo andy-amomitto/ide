@@ -9,4 +9,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('toggle-terminal', callback)
     return () => ipcRenderer.removeListener('toggle-terminal', callback)
   },
+  // Browser view management
+  showBrowserView: (tenantId: string, type: 'notebooklm' | 'browser', url?: string) =>
+    ipcRenderer.invoke('showBrowserView', tenantId, type, url),
+  hideBrowserViews: () => ipcRenderer.invoke('hideBrowserViews'),
+  navigateBrowser: (tenantId: string, url: string) => ipcRenderer.invoke('navigateBrowser', tenantId, url),
+  browserGoBack: (tenantId: string) => ipcRenderer.invoke('browserGoBack', tenantId),
+  browserGoForward: (tenantId: string) => ipcRenderer.invoke('browserGoForward', tenantId),
+  browserReload: (tenantId: string) => ipcRenderer.invoke('browserReload', tenantId),
+  getBrowserUrl: (tenantId: string) => ipcRenderer.invoke('getBrowserUrl', tenantId),
 })

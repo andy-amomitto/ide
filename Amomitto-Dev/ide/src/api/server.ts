@@ -26,9 +26,15 @@ import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js'
 
 const app = Fastify({ logger: true });
 
-// CORS — reflect any origin (local-only API, never exposed to network)
+// CORS — allow any localhost origin regardless of port (permanent fix)
 await app.register(cors, {
-    origin: true,
+    origin: (origin, cb) => {
+        if (!origin || origin.startsWith('http://localhost')) {
+            cb(null, true);
+            return;
+        }
+        cb(new Error('Not allowed by CORS'), false);
+    },
     methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
 });

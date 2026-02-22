@@ -5,7 +5,7 @@
  * No @electron-toolkit deps (module resolution issue).
  */
 
-import { app, BrowserWindow, globalShortcut, session, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, globalShortcut, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 
@@ -90,12 +90,6 @@ async function startBackend(): Promise<void> {
 app.whenReady().then(async () => {
   await startBackend()
   createWindow()
-
-  // Force Electron renderer requests to send a recognizable origin instead of null
-  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
-    details.requestHeaders['Origin'] = 'http://localhost:5175'
-    callback({ requestHeaders: details.requestHeaders })
-  })
 
 
 

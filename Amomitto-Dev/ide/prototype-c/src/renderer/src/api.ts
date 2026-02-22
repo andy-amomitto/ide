@@ -1,0 +1,81 @@
+/**
+ * API Client — Desktop app wrapper for backend REST API
+ */
+
+const API_BASE = 'http://localhost:3000';
+
+export interface Skill {
+    id: string;
+    name: string;
+    description: string;
+    token_count: number;
+}
+
+export interface Manifest {
+    skills_loaded: string[];
+    docs_in_scope: string[];
+    token_count: number;
+    token_limit: number;
+    confidence: number;
+    timestamp: string;
+}
+
+export interface ChatResponse {
+    reply: string;
+    sources: Array<{
+        document: string;
+        framework: string;
+        score: number;
+        excerpt: string;
+    }>;
+    context: {
+        skills_used: string[];
+        chunks_retrieved: number;
+        total_context_tokens: number;
+    };
+    model: string;
+    latencyMs: number;
+}
+
+export interface LoadResult {
+    status: 'loaded' | 'already_loaded' | 'token_budget_exceeded';
+    skill?: { id: string; name: string; tokenCount: number };
+    manifest: Manifest;
+    message?: string;
+}
+
+export const api = {
+    async health(): Promise<{ status: string }> {
+        const res = await fetch(`${API_BASE}/health`);
+        return res.json();
+    },
+
+    async getSkills(): Promise<{ count: number; skills: Skill[] }> {
+        const res = await fetch(`${API_BASE}/skills`);
+        return res.json();
+    },
+
+    async loadSkill(id: string): Promise<LoadResult> {
+        const res = await fetch(`${API_BASE}/skills/${id}/load`, { method: 'POST' });
+        return res.json();
+    },
+
+    async getManifest(): Promise<Manifest> {
+        const res = await fetch(`${API_BASE}/context/manifest`);
+        return res.json();
+    },
+
+    async clearContext(): Promise<{ status: string; manifest: Manifest }> {
+        const res = await fetch(`${API_BASE}/context`, { method: 'DELETE' });
+        return res.json();
+    },
+
+    async chat(message: string, tenantId: string): Promise<ChatResponse> {
+        const res = await fetch(`${API_BASE}/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message, tenant_id: tenantId }),
+        });
+        return res.json();
+    },
+};

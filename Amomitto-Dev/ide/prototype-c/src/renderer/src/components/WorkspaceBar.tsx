@@ -1,25 +1,13 @@
-
-
-
-type Tab = 'analyst' | 'notebooklm' | 'browser';
-
 interface Props {
     clientName: string;
     framework: string;
     phase: string;
     backendLive: boolean;
-    activeTab: Tab;
-    onTabChange: (tab: Tab) => void;
+    onNotebookLM: () => void;
 }
 
-const TABS: { id: Tab; label: string }[] = [
-    { id: 'analyst', label: 'Analyst' },
-    { id: 'notebooklm', label: 'NotebookLM' },
-    { id: 'browser', label: 'Browser' },
-];
-
 export default function WorkspaceBar({
-    clientName, framework, phase, backendLive, activeTab, onTabChange
+    clientName, framework, phase, backendLive, onNotebookLM
 }: Props) {
     const phaseLabel = phase.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
@@ -40,20 +28,18 @@ export default function WorkspaceBar({
                 </span>
             </div>
 
-            {/* Center: Tab switcher */}
-            <div className="flex items-center gap-1 no-drag">
-                {TABS.map(tab => (
-                    <button
-                        key={tab.id}
-                        onClick={() => onTabChange(tab.id)}
-                        className={`px-3 py-1 rounded-md text-[12px] font-medium transition-all ${activeTab === tab.id
-                            ? 'bg-white/[0.12] text-white'
-                            : 'text-text-tertiary hover:text-text-secondary hover:bg-white/[0.04]'
-                            }`}
-                    >
-                        {tab.label}{tab.id === 'notebooklm' ? ' ↗' : ''}
-                    </button>
-                ))}
+            {/* Center: Analyst label + NotebookLM link */}
+            <div className="flex items-center gap-3 no-drag">
+                <span className="text-[13px] font-medium text-white tracking-tight">
+                    Analyst
+                </span>
+                <button
+                    onClick={onNotebookLM}
+                    className="text-[11px] text-text-tertiary hover:text-white transition-colors"
+                    title="Open NotebookLM in browser"
+                >
+                    NotebookLM ↗
+                </button>
             </div>
 
             {/* Right: status */}

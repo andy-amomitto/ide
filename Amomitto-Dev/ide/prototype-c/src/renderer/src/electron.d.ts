@@ -3,16 +3,8 @@
  */
 
 interface ElectronAPI {
-    browserNavigate: (tenantId: string, url: string) => Promise<void>;
-    browserBack: (tenantId: string) => Promise<void>;
-    browserForward: (tenantId: string) => Promise<void>;
-    browserRefresh: (tenantId: string) => Promise<void>;
-    browserGetUrl: (tenantId: string) => Promise<string>;
-    browserGetTitle: (tenantId: string) => Promise<string>;
-    browserShow: (tenantId: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
-    browserHide: (tenantId: string) => Promise<void>;
-    browserHideAll: () => Promise<void>;
-    browserClearSession: (tenantId: string) => Promise<void>;
+    openFileDialog: () => Promise<string[]>;
+    openFile: (path: string) => Promise<ArrayBuffer>;
     onToggleTerminal: (callback: () => void) => () => void;
 }
 

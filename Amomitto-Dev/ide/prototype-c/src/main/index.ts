@@ -5,7 +5,7 @@
  * No @electron-toolkit deps (module resolution issue).
  */
 
-import { app, BrowserWindow, globalShortcut } from 'electron'
+import { app, BrowserWindow, globalShortcut, session, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 
@@ -91,6 +91,31 @@ app.whenReady().then(async () => {
   await startBackend()
   createWindow()
 
+  // Force Electron renderer requests to send a recognizable origin instead of null
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    details.requestHeaders['Origin'] = 'http://localhost:5175'
+    callback({ requestHeaders: details.requestHeaders })
+  })
+
+
+
+  // File picker for adding documents to context
+  ipcMain.handle('openFileDialog', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Documents', extensions: ['md', 'pdf', 'docx', 'txt', 'yaml', 'yml', 'json'] },
+      ],
+    })
+    return result.canceled ? [] : result.filePaths
+  })
+
+  // Read file contents for document viewer
+  ipcMain.handle('openFile', async (_e, filePath: string) => {
+    const { readFileSync } = await import('fs')
+    return readFileSync(filePath)
+  })
+
   globalShortcut.register('CommandOrControl+`', () => {
     mainWindow?.webContents.send('toggle-terminal')
   })
@@ -106,6 +131,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('quit', () => {
+
   if (backendProcess) {
     backendProcess.kill()
     backendProcess = null

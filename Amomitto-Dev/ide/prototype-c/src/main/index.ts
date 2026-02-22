@@ -116,6 +116,18 @@ app.whenReady().then(async () => {
     return readFileSync(filePath)
   })
 
+  // Save file via native dialog
+  ipcMain.handle('saveFile', async (_e, defaultName: string, buffer: ArrayBuffer) => {
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      defaultPath: defaultName,
+      filters: [{ name: 'ZIP', extensions: ['zip'] }],
+    })
+    if (result.canceled || !result.filePath) return false
+    const { writeFileSync } = await import('fs')
+    writeFileSync(result.filePath, Buffer.from(buffer))
+    return true
+  })
+
   globalShortcut.register('CommandOrControl+`', () => {
     mainWindow?.webContents.send('toggle-terminal')
   })

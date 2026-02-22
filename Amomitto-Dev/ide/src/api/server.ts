@@ -308,6 +308,16 @@ app.delete('/outputs/:id', async (request) => {
     return { status: deleted ? 'deleted' : 'not_found' };
 });
 
+app.post('/outputs/:tenant_id/export', async (request, reply) => {
+    const { tenant_id } = request.params as { tenant_id: string };
+    const { buildExportPackage } = await import('./export.js');
+    const zipBuffer = await buildExportPackage(tenant_id);
+
+    reply.header('Content-Type', 'application/zip');
+    reply.header('Content-Disposition', `attachment; filename="${tenant_id}-export-${new Date().toISOString().split('T')[0]}.zip"`);
+    return reply.send(zipBuffer);
+});
+
 // ─── Start ──────────────────────────────────────────────────────────────────
 
 const PORT = parseInt(process.env.API_PORT || '3000', 10);

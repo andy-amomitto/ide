@@ -28,6 +28,7 @@ function timeAgo(dateStr: string): string {
 export default function OutputsPanel({ tenantId, onOpenFile }: Props) {
     const [outputs, setOutputs] = useState<Output[]>([]);
     const [collapsed, setCollapsed] = useState(false);
+    const [exporting, setExporting] = useState(false);
     const [contextMenu, setContextMenu] = useState<{ x: number; y: number; output: Output } | null>(null);
 
     useEffect(() => {
@@ -75,6 +76,37 @@ export default function OutputsPanel({ tenantId, onOpenFile }: Props) {
                         <span className="text-[9px] text-text-tertiary">({outputs.length})</span>
                     )}
                 </div>
+                <button
+                    onClick={async (e) => {
+                        e.stopPropagation();
+                        setExporting(true);
+                        try {
+                            const buffer = await api.exportPackage(tenantId);
+                            const defaultName = `${tenantId}-export-${new Date().toISOString().split('T')[0]}.zip`;
+                            // Try Electron save dialog first
+                            if (window.electronAPI?.saveFile) {
+                                await window.electronAPI.saveFile(defaultName, buffer);
+                            } else {
+                                // Browser fallback
+                                const blob = new Blob([buffer], { type: 'application/zip' });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = defaultName;
+                                a.click();
+                                URL.revokeObjectURL(url);
+                            }
+                        } catch (err) {
+                            console.error('Export failed:', err);
+                        }
+                        setExporting(false);
+                    }}
+                    disabled={exporting}
+                    className="text-[9px] text-text-tertiary hover:text-accent transition-colors disabled:opacity-50"
+                    title="Export all outputs as ZIP"
+                >
+                    {exporting ? '...' : '⬇ Export'}
+                </button>
             </div>
 
             {/* File list */}

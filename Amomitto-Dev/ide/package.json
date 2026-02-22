@@ -1,0 +1,42 @@
+{
+    "name": "amomitto-grc-platform",
+    "version": "0.1.0",
+    "description": "Amomitto GRC Platform — Backend Infrastructure",
+    "type": "module",
+    "scripts": {
+        "start": "concurrently --kill-others-on-fail \"npm run dev\" \"sleep 3 && cd prototype-c && npm run dev\"",
+        "dev": "tsx watch src/api/server.ts",
+        "build": "tsc",
+        "seed": "tsx scripts/seed.ts",
+        "ingest": "tsx scripts/ingest-knowledge.ts",
+        "test": "tsx --test tests/**/*.test.ts",
+        "test:isolation": "tsx --test tests/tenant-isolation.test.ts",
+        "docker:up": "docker compose up -d",
+        "docker:down": "docker compose down"
+    },
+    "dependencies": {
+        "@anthropic-ai/sdk": "^0.39.0",
+        "@aws-sdk/client-bedrock-runtime": "^3.750.0",
+        "@fastify/cors": "^11.2.0",
+        "@google/generative-ai": "^0.24.0",
+        "@qdrant/js-client-rest": "^1.12.0",
+        "@types/archiver": "^7.0.0",
+        "archiver": "^7.0.1",
+        "dotenv": "^16.4.7",
+        "fastify": "^5.7.4",
+        "js-yaml": "^4.1.1",
+        "mammoth": "^1.8.0",
+        "pdf-parse": "^1.1.1",
+        "pg": "^8.13.1",
+        "tiktoken": "^1.0.18"
+    },
+    "devDependencies": {
+        "@types/js-yaml": "^4.0.9",
+        "@types/node": "^22.12.0",
+        "@types/pdf-parse": "^1.1.4",
+        "@types/pg": "^8.11.11",
+        "concurrently": "^9.2.1",
+        "tsx": "^4.19.2",
+        "typescript": "^5.7.3"
+    }
+}

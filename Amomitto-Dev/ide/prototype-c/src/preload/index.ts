@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 contextBridge.exposeInMainWorld('electronAPI', {
   openFileDialog: () => ipcRenderer.invoke('openFileDialog'),
   openFile: (path: string) => ipcRenderer.invoke('openFile', path),
+  saveFile: (defaultName: string, buffer: ArrayBuffer) => ipcRenderer.invoke('saveFile', defaultName, buffer),
   onToggleTerminal: (callback: () => void) => {
     ipcRenderer.on('toggle-terminal', callback)
     return () => ipcRenderer.removeListener('toggle-terminal', callback)

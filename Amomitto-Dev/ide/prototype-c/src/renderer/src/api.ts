@@ -143,4 +143,9 @@ export const api = {
         const res = await fetch(`${API_BASE}/outputs/${id}`, { method: 'DELETE' });
         return res.json();
     },
+
+    async exportPackage(tenantId: string): Promise<ArrayBuffer> {
+        const res = await fetch(`${API_BASE}/outputs/${tenantId}/export`, { method: 'POST' });
+        return res.arrayBuffer();
+    },
 };

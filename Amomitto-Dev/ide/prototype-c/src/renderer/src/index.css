@@ -318,6 +318,12 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* ─── Left Panel ───────────────────────────────────────────────── */
+
+.left-panel {
+  min-width: 180px !important;
+}
+
 /* ─── Resize Handle ────────────────────────────────────────────── */
 
 .resize-handle {

@@ -59,12 +59,17 @@ export default function App() {
 
     // Tab switching — show/hide WebContentsViews
     const handleTabChange = useCallback(async (tab: Tab) => {
+        if (tab === 'notebooklm') {
+            // Open in system browser — stay on current tab
+            window.electronAPI?.openExternal('https://notebooklm.google.com');
+            return;
+        }
         setActiveTab(tab);
         if (tab === 'analyst') {
             // Hide all browser views, show React content
             window.electronAPI?.hideBrowserViews();
         } else {
-            // Show the appropriate browser view
+            // Show the browser WebContentsView
             window.electronAPI?.showBrowserView(workspace.tenant_id, tab);
         }
     }, [workspace.tenant_id]);
@@ -86,7 +91,7 @@ export default function App() {
                 <Group orientation="horizontal" className="h-full">
                     {/* Left Sidebar — Skills + Outputs + Integrations */}
                     <Panel id="left" defaultSize={18} minSize={15} maxSize={35}>
-                        <div className="flex flex-col gap-[1px] h-full overflow-hidden">
+                        <div className="left-panel flex flex-col gap-[1px] h-full overflow-hidden">
                             <SkillsPanel
                                 manifest={manifest}
                                 onRefresh={refreshManifest}

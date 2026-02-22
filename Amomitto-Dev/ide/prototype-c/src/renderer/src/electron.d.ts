@@ -15,6 +15,7 @@ interface ElectronAPI {
     browserGoForward: (tenantId: string) => Promise<void>;
     browserReload: (tenantId: string) => Promise<void>;
     getBrowserUrl: (tenantId: string) => Promise<string>;
+    openExternal: (url: string) => Promise<void>;
 }
 
 declare global {

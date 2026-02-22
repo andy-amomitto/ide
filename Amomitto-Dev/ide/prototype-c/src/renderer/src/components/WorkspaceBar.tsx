@@ -51,7 +51,7 @@ export default function WorkspaceBar({
                             : 'text-text-tertiary hover:text-text-secondary hover:bg-white/[0.04]'
                             }`}
                     >
-                        {tab.label}
+                        {tab.label}{tab.id === 'notebooklm' ? ' ↗' : ''}
                     </button>
                 ))}
             </div>

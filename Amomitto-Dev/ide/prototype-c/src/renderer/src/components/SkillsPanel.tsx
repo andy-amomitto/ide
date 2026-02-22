@@ -4,13 +4,17 @@ import { api, type Manifest, type Skill } from '../api';
 interface Props {
     manifest: Manifest | null;
     onRefresh: () => void;
+    onSelectDoc: (doc: string) => void;
 }
 
-export default function SkillsPanel({ manifest, onRefresh }: Props) {
+export default function SkillsPanel({ manifest, onRefresh, onSelectDoc }: Props) {
     const [skills, setSkills] = useState<Skill[]>([]);
     const [showPicker, setShowPicker] = useState(false);
     const [search, setSearch] = useState('');
     const [loading, setLoading] = useState<string | null>(null);
+    const [dragOver, setDragOver] = useState(false);
+    const [selectedFile, setSelectedFile] = useState<string | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; doc: string } | null>(null);
 
     useEffect(() => {
         api.getSkills().then(r => setSkills(r.skills)).catch(() => { });
@@ -34,54 +38,204 @@ export default function SkillsPanel({ manifest, onRefresh }: Props) {
         s.description.toLowerCase().includes(search.toLowerCase())
     );
 
+    // Drag-drop handler for documents
+    const handleDrop = async (e: React.DragEvent) => {
+        e.preventDefault();
+        setDragOver(false);
+        const files = Array.from(e.dataTransfer.files);
+        for (const file of files) {
+            await api.addDoc(file.path);
+        }
+        if (files.length > 0) onRefresh();
+    };
+
     return (
-        <div className="glass-panel w-60 shrink-0 flex flex-col overflow-hidden">
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
+        <div className="glass-panel flex-1 flex flex-col overflow-hidden">
+            {/* Skills Section */}
+            <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06]">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">
                     Skills ({loadedSkills.length})
                 </span>
+                <button
+                    onClick={() => setShowPicker(true)}
+                    className="text-[10px] text-accent hover:text-white transition-colors"
+                    title="Load skill"
+                >
+                    +
+                </button>
             </div>
 
-            {/* Loaded Skills */}
-            <div className="flex-1 overflow-y-auto px-3 py-2 space-y-2">
+            {/* Compact skill rows — 28px each */}
+            <div className="overflow-y-auto">
                 {loadedSkills.length === 0 && (
-                    <p className="text-[12px] text-text-tertiary italic py-4 text-center">
+                    <p className="text-[11px] text-text-tertiary italic py-3 text-center">
                         No skills loaded
                     </p>
                 )}
                 {loadedSkills.map(id => {
                     const skill = skills.find(s => s.id === id);
                     return (
-                        <div key={id} className="glass-card px-3 py-2.5">
-                            <div className="flex items-center justify-between">
-                                <span className="text-[13px] font-medium text-white truncate">
-                                    {skill?.name || id}
-                                </span>
-                                <span className="text-[10px] text-text-tertiary font-mono ml-2 shrink-0">
+                        <div
+                            key={id}
+                            className="group flex items-center justify-between px-3 h-7 hover:bg-white/[0.04] transition-colors cursor-default"
+                        >
+                            <span className="text-[12px] text-text-primary truncate">
+                                {skill?.name || id}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                                <span className="text-[10px] text-text-tertiary font-mono">
                                     {skill ? `${(skill.token_count / 1000).toFixed(1)}k` : ''}
                                 </span>
+                                <button
+                                    onClick={async () => {
+                                        await api.unloadSkill(id);
+                                        onRefresh();
+                                    }}
+                                    className="text-text-tertiary hover:text-red-400 transition-colors text-[10px] opacity-0 group-hover:opacity-100 w-4 text-center"
+                                    title="Remove skill"
+                                >
+                                    ✕
+                                </button>
                             </div>
                         </div>
                     );
                 })}
             </div>
 
-            {/* Load Skill Button */}
-            <div className="px-3 pb-3">
-                <button
-                    onClick={() => setShowPicker(true)}
-                    className="glass-button w-full py-2 text-[12px] font-medium"
+            {/* Documents — VS Code-style file tree */}
+            <div className="border-t border-white/[0.06] flex flex-col">
+                {/* Toolbar row */}
+                <div className="flex items-center justify-between px-3 h-6">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">
+                        Documents ({manifest?.docs_in_scope?.length || 0})
+                    </span>
+                    <div className="flex items-center gap-1">
+                        <button
+                            onClick={async () => {
+                                const files = await window.electronAPI?.openFileDialog();
+                                if (files && files.length > 0) {
+                                    for (const f of files) { await api.addDoc(f); }
+                                    onRefresh();
+                                }
+                            }}
+                            className="w-4 h-4 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors text-[14px] leading-none"
+                            title="Add file"
+                        >
+                            +
+                        </button>
+                        <button
+                            onClick={onRefresh}
+                            className="w-4 h-4 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors text-[11px] leading-none"
+                            title="Refresh"
+                        >
+                            ⟳
+                        </button>
+                    </div>
+                </div>
+
+                {/* File tree */}
+                <div
+                    className={`overflow-y-auto flex-1 ${dragOver ? 'bg-accent/[0.08] ring-1 ring-inset ring-accent/20' : ''}`}
+                    onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                    onDragLeave={() => setDragOver(false)}
+                    onDrop={handleDrop}
+                    onClick={() => setContextMenu(null)}
                 >
-                    + Load Skill
-                </button>
+                    {(!manifest?.docs_in_scope || manifest.docs_in_scope.length === 0) && (
+                        <p className="text-[10px] text-text-tertiary italic py-3 text-center font-mono">
+                            {dragOver ? 'Drop to add' : 'Drop files or click +'}
+                        </p>
+                    )}
+                    {manifest?.docs_in_scope?.map(doc => {
+                        const filename = doc.split('/').pop() || doc;
+                        const ext = filename.split('.').pop()?.toLowerCase() || '';
+                        const isSelected = selectedFile === doc;
+
+                        // Color-coded type dot
+                        const dotColor =
+                            ext === 'pdf' ? '#f87171' :
+                                ext === 'md' ? '#60a5fa' :
+                                    ext === 'docx' ? '#3b82f6' :
+                                        ext === 'xlsx' || ext === 'csv' ? '#4ade80' :
+                                            ext === 'txt' ? '#9ca3af' :
+                                                ext === 'tf' || ext === 'ts' || ext === 'js' || ext === 'py' ? '#a78bfa' :
+                                                    ext === 'yaml' || ext === 'yml' || ext === 'json' ? '#fbbf24' :
+                                                        '#6b7280';
+
+                        return (
+                            <div
+                                key={doc}
+                                className="flex items-center h-[22px] px-3 cursor-pointer transition-colors"
+                                style={{
+                                    background: isSelected
+                                        ? 'rgba(74, 158, 255, 0.15)'
+                                        : undefined,
+                                    borderLeft: isSelected
+                                        ? '2px solid #4a9eff'
+                                        : '2px solid transparent',
+                                }}
+                                onMouseEnter={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : 'rgba(255,255,255,0.06)')}
+                                onMouseLeave={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : '')}
+                                onClick={() => {
+                                    setSelectedFile(doc);
+                                    onSelectDoc(doc);
+                                }}
+                                onContextMenu={e => {
+                                    e.preventDefault();
+                                    setSelectedFile(doc);
+                                    setContextMenu({ x: e.clientX, y: e.clientY, doc });
+                                }}
+                                title={doc}
+                            >
+                                {/* Color-coded type dot */}
+                                <span
+                                    className="w-2 h-2 rounded-full shrink-0 mr-2"
+                                    style={{ background: dotColor }}
+                                />
+                                <span className="text-[11px] text-text-primary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
+                                    {filename}
+                                </span>
+                            </div>
+                        );
+                    })}
+                </div>
             </div>
+
+            {/* Context menu */}
+            {contextMenu && (
+                <div
+                    className="fixed z-50 py-1 min-w-[160px] rounded-lg shadow-xl"
+                    style={{
+                        left: contextMenu.x,
+                        top: contextMenu.y,
+                        background: 'rgba(30, 30, 30, 0.98)',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        backdropFilter: 'blur(20px)',
+                    }}
+                    onClick={() => setContextMenu(null)}
+                >
+                    {[
+                        { label: 'Open in canvas', action: () => onSelectDoc(contextMenu.doc) },
+                        { label: 'Remove from context', action: async () => { await api.removeDoc(contextMenu.doc); onRefresh(); } },
+                        { label: 'Copy path', action: () => navigator.clipboard.writeText(contextMenu.doc) },
+                        { label: 'Reveal in Finder', action: () => window.electronAPI?.browserNavigate?.('', `file://${contextMenu.doc}`) },
+                    ].map((item, i) => (
+                        <button
+                            key={i}
+                            onClick={item.action}
+                            className="w-full text-left px-3 h-[26px] flex items-center text-[11px] text-text-primary hover:bg-white/[0.08] transition-colors"
+                            style={{ fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}
+                        >
+                            {item.label}
+                        </button>
+                    ))}
+                </div>
+            )}
 
             {/* Skill Picker Modal */}
             {showPicker && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
                     <div className="glass-panel w-[520px] max-h-[70vh] flex flex-col overflow-hidden">
-                        {/* Modal Header */}
                         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
                             <span className="text-[14px] font-semibold text-white">Load Skill</span>
                             <button
@@ -91,8 +245,6 @@ export default function SkillsPanel({ manifest, onRefresh }: Props) {
                                 ✕
                             </button>
                         </div>
-
-                        {/* Search */}
                         <div className="px-5 py-3">
                             <input
                                 type="text"
@@ -103,8 +255,6 @@ export default function SkillsPanel({ manifest, onRefresh }: Props) {
                                 autoFocus
                             />
                         </div>
-
-                        {/* Skill List */}
                         <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-1.5">
                             {filteredSkills.map(skill => {
                                 const isLoaded = loadedSkills.includes(skill.id);
@@ -119,8 +269,7 @@ export default function SkillsPanel({ manifest, onRefresh }: Props) {
                                             }
                                         }}
                                         disabled={isLoaded || loading === skill.id}
-                                        className={`w-full text-left glass-card px-4 py-3 ${isLoaded ? 'opacity-40' : 'cursor-pointer'
-                                            }`}
+                                        className={`w-full text-left glass-card px-4 py-3 ${isLoaded ? 'opacity-40' : 'cursor-pointer'}`}
                                     >
                                         <div className="flex items-center justify-between">
                                             <span className="text-[13px] font-medium text-white">

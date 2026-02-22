@@ -18,4 +18,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   browserGoForward: (tenantId: string) => ipcRenderer.invoke('browserGoForward', tenantId),
   browserReload: (tenantId: string) => ipcRenderer.invoke('browserReload', tenantId),
   getBrowserUrl: (tenantId: string) => ipcRenderer.invoke('getBrowserUrl', tenantId),
+  openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
 })

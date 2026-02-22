@@ -6,12 +6,13 @@
  * Uses contentView.addChildView() API.
  */
 
-import { app, BrowserWindow, globalShortcut, dialog, ipcMain, WebContentsView, session } from 'electron'
+import { app, BrowserWindow, globalShortcut, dialog, ipcMain, WebContentsView, session, shell } from 'electron'
 import { join } from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 
 let mainWindow: BrowserWindow | null = null
 let backendProcess: ChildProcess | null = null
+let activeBrowserView: WebContentsView | null = null
 
 const isDev = process.env.NODE_ENV === 'development' || !!process.env['ELECTRON_RENDERER_URL']
 
@@ -28,7 +29,7 @@ function viewKey(tenantId: string, type: string): string {
   return `${tenantId}:${type}`
 }
 
-function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?: string): WebContentsView {
+function getOrCreateView(tenantId: string, type: 'browser', url?: string): WebContentsView {
   const key = viewKey(tenantId, type)
   let view = viewCache.get(key)
   if (view) return view
@@ -46,14 +47,13 @@ function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?:
     },
   })
 
+  // Force white background before load — prevents black screen
+  view.setBackgroundColor('#ffffff')
+
   // Set user agent BEFORE loading any URL
   view.webContents.setUserAgent(CHROME_UA)
 
-  const targetUrl =
-    type === 'notebooklm'
-      ? 'https://notebooklm.google.com'
-      : url || 'about:blank'
-
+  const targetUrl = url || 'about:blank'
   view.webContents.loadURL(targetUrl)
 
   viewCache.set(key, view)
@@ -62,23 +62,24 @@ function getOrCreateView(tenantId: string, type: 'notebooklm' | 'browser', url?:
 
 function removeAllViews(): void {
   if (!mainWindow) return
-  // Remove all attached child views
-  for (const child of [...mainWindow.contentView.children]) {
+  activeBrowserView = null
+  // Remove all child views that we added (skip index 0 = main renderer)
+  const children = [...mainWindow.contentView.children]
+  for (let i = 1; i < children.length; i++) {
     try {
-      mainWindow.contentView.removeChildView(child as WebContentsView)
+      mainWindow.contentView.removeChildView(children[i] as WebContentsView)
     } catch { /* view may not be attached */ }
   }
 }
 
-function setBoundsForView(view: WebContentsView): void {
-  if (!mainWindow) return
-  const bounds = mainWindow.getContentBounds()
-  // 48px workspace bar top, 40px manifest bar bottom
-  view.setBounds({
+function updateBrowserBounds(): void {
+  if (!mainWindow || !activeBrowserView) return
+  const [width, height] = mainWindow.getContentSize()
+  activeBrowserView.setBounds({
     x: 0,
     y: 48,
-    width: bounds.width,
-    height: bounds.height - 48 - 40,
+    width: width,
+    height: height - 88, // 48 top + 40 bottom manifest bar
   })
 }
 
@@ -116,6 +117,9 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null
   })
+
+  // Update browser view bounds on resize
+  mainWindow.on('resize', () => updateBrowserBounds())
 }
 
 // ─── Backend ─────────────────────────────────────────────────────────────────
@@ -167,12 +171,13 @@ app.whenReady().then(async () => {
 
   // ─── Browser View IPC ────────────────────────────────────────────────
 
-  ipcMain.handle('showBrowserView', (_e, tenantId: string, type: 'notebooklm' | 'browser', url?: string) => {
-    if (!mainWindow) return
+  ipcMain.handle('showBrowserView', (_e, tenantId: string, type: string, url?: string) => {
+    if (!mainWindow || type !== 'browser') return
     removeAllViews()
-    const view = getOrCreateView(tenantId, type, url)
+    const view = getOrCreateView(tenantId, 'browser', url)
     mainWindow.contentView.addChildView(view)
-    setBoundsForView(view)
+    activeBrowserView = view
+    updateBrowserBounds()
   })
 
   ipcMain.handle('hideBrowserViews', () => {
@@ -210,6 +215,10 @@ app.whenReady().then(async () => {
     const key = viewKey(tenantId, 'browser')
     const view = viewCache.get(key)
     return view?.webContents.getURL() || ''
+  })
+
+  ipcMain.handle('openExternal', (_e, url: string) => {
+    shell.openExternal(url)
   })
 
   // ─── File IPC ────────────────────────────────────────────────────────

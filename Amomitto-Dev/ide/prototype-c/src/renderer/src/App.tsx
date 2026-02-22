@@ -98,6 +98,8 @@ export default function App() {
                             tenantId={workspace.tenant_id}
                             manifest={manifest}
                             onRefresh={refreshManifest}
+                            framework={workspace.framework}
+                            clientName={workspace.client_name}
                         />
                     </Panel>
                 </Group>

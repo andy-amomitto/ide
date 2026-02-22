@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, type Manifest, type ChatResponse } from '../api';
 import ActivityLog from './ActivityLog';
+import PromptTemplates from './PromptTemplates';
 
 interface ChatMessage {
     id: string;
@@ -20,12 +21,15 @@ interface Props {
     tenantId: string;
     manifest: Manifest | null;
     onRefresh: () => void;
+    framework?: string;
+    clientName?: string;
 }
 
-export default function ChatPanel({ tenantId, onRefresh }: Props) {
+export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc' }: Props) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
+    const [templatesOpen, setTemplatesOpen] = useState(false);
     const [thinkingEnabled, setThinkingEnabled] = useState(() => {
         const stored = localStorage.getItem('amomitto-thinking');
         return stored !== null ? stored === 'true' : true; // default ON for GRC
@@ -137,6 +141,13 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
                         title="New conversation — clears history"
                     >
                         + New
+                    </button>
+                    <button
+                        onClick={() => setTemplatesOpen(true)}
+                        className="text-[10px] text-text-tertiary hover:text-accent transition-colors"
+                        title="Prompt templates"
+                    >
+                        ⚡
                     </button>
                     <button
                         onClick={() => setThinkingEnabled(!thinkingEnabled)}
@@ -255,6 +266,18 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
                     </button>
                 </div>
             </div>
+
+            {/* Prompt Templates Modal */}
+            <PromptTemplates
+                open={templatesOpen}
+                onClose={() => setTemplatesOpen(false)}
+                onSelectTemplate={(prompt) => {
+                    setInput(prompt);
+                    onRefresh(); // refresh manifest after skills are loaded
+                }}
+                framework={framework}
+                clientName={clientName}
+            />
         </div>
     );
 }

@@ -120,7 +120,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     };
 
     return (
-        <div className="glass-panel w-[380px] shrink-0 flex flex-col overflow-hidden">
+        <div className="glass-panel h-full flex flex-col overflow-hidden min-h-0">
             {/* Header with thinking toggle */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2">

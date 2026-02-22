@@ -4,17 +4,22 @@ interface Props {
     phase: string;
     backendLive: boolean;
     onNotebookLM: () => void;
+    onOpenWorkspacePicker: () => void;
 }
 
 export default function WorkspaceBar({
-    clientName, framework, phase, backendLive, onNotebookLM
+    clientName, framework, phase, backendLive, onNotebookLM, onOpenWorkspacePicker
 }: Props) {
     const phaseLabel = phase.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
     return (
         <div className="glass-panel-flat drag-region flex items-center justify-between h-12 px-20 shrink-0">
-            {/* Left: client info */}
-            <div className="flex items-center gap-3 no-drag">
+            {/* Left: client info — clickable to open workspace picker */}
+            <button
+                className="flex items-center gap-3 no-drag hover:opacity-80 transition-opacity"
+                onClick={onOpenWorkspacePicker}
+                title="Switch workspace"
+            >
                 <span className="text-[15px] font-semibold text-white tracking-tight">
                     {clientName}
                 </span>
@@ -26,7 +31,8 @@ export default function WorkspaceBar({
                 <span className="text-[12px] text-text-secondary">
                     {phaseLabel}
                 </span>
-            </div>
+                <span className="text-[10px] text-text-tertiary ml-0.5">▾</span>
+            </button>
 
             {/* Center: Analyst label + NotebookLM link */}
             <div className="flex items-center gap-3 no-drag">

@@ -8,11 +8,122 @@
 import { app, BrowserWindow, globalShortcut, dialog, ipcMain, shell } from 'electron'
 import { join } from 'path'
 import { spawn, type ChildProcess } from 'child_process'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'fs'
+import { homedir } from 'os'
 
 let mainWindow: BrowserWindow | null = null
 let backendProcess: ChildProcess | null = null
 
 const isDev = process.env.NODE_ENV === 'development' || !!process.env['ELECTRON_RENDERER_URL']
+
+// ─── Recents ─────────────────────────────────────────────────────────────────
+
+const RECENTS_DIR = join(homedir(), '.amomitto')
+const RECENTS_FILE = join(RECENTS_DIR, 'recents.json')
+
+interface RecentFolder {
+  path: string
+  client_name: string
+  framework: string
+  last_opened: string
+}
+
+function getRecents(): RecentFolder[] {
+  try {
+    if (existsSync(RECENTS_FILE)) {
+      return JSON.parse(readFileSync(RECENTS_FILE, 'utf-8'))
+    }
+  } catch { /* corrupt file */ }
+  return []
+}
+
+function saveRecent(entry: RecentFolder): RecentFolder[] {
+  if (!existsSync(RECENTS_DIR)) mkdirSync(RECENTS_DIR, { recursive: true })
+  let recents = getRecents().filter(r => r.path !== entry.path)
+  recents.unshift(entry)
+  recents = recents.slice(0, 10) // max 10
+  writeFileSync(RECENTS_FILE, JSON.stringify(recents, null, 2), 'utf-8')
+  return recents
+}
+
+// ─── Engagement Reader ───────────────────────────────────────────────────────
+
+interface EngagementInfo {
+  client_name: string
+  framework: string
+  phase: string
+  tenant_id: string
+  engagement_path: string
+  has_client_context: boolean
+  file_count: number
+}
+
+function readEngagement(folderPath: string): EngagementInfo | null {
+  if (!existsSync(folderPath)) return null
+
+  let clientName = folderPath.split('/').pop()?.replace(/-engagement$/, '') || 'Unknown'
+  let framework = 'soc2'
+  let phase = 'active'
+
+  // Parse ENGAGEMENT.md for client name
+  const engPath = join(folderPath, 'ENGAGEMENT.md')
+  if (existsSync(engPath)) {
+    try {
+      const content = readFileSync(engPath, 'utf-8')
+      // Extract from "# Engagement Tracking: ClientName"
+      const titleMatch = content.match(/^#\s+Engagement\s+Tracking:\s+(.+)$/m)
+      if (titleMatch) clientName = titleMatch[1].trim()
+
+      // Detect framework from content
+      const lower = content.toLowerCase()
+      if (lower.includes('iso 27001') && lower.includes('soc 2')) framework = 'soc2+iso27001'
+      else if (lower.includes('iso 27001')) framework = 'iso27001'
+      else if (lower.includes('soc 2')) framework = 'soc2'
+      else if (lower.includes('hipaa')) framework = 'hipaa'
+      else if (lower.includes('nist')) framework = 'nist'
+
+      // Detect phase
+      if (lower.includes('type 2') || lower.includes('type2') || lower.includes('type ii')) {
+        phase = 'type2_preparation'
+      } else if (lower.includes('type 1') || lower.includes('type1') || lower.includes('type i')) {
+        phase = 'type1_preparation'
+      } else if (lower.includes('gap analysis') || lower.includes('gap_analysis')) {
+        phase = 'gap_analysis'
+      }
+    } catch { /* parse error */ }
+  }
+
+  const hasClientContext = existsSync(join(folderPath, 'CLIENT_CONTEXT.md'))
+
+  // Count files (non-hidden, top-level + one level deep)
+  let fileCount = 0
+  try {
+    const entries = readdirSync(folderPath)
+    for (const entry of entries) {
+      if (entry.startsWith('.')) continue
+      const full = join(folderPath, entry)
+      const st = statSync(full)
+      if (st.isFile()) fileCount++
+      else if (st.isDirectory()) {
+        try {
+          fileCount += readdirSync(full).filter(f => !f.startsWith('.')).length
+        } catch { /* permission */ }
+      }
+    }
+  } catch { /* read error */ }
+
+  const tenantId = clientName.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+  return {
+    client_name: clientName,
+    framework,
+    phase,
+    tenant_id: tenantId,
+    engagement_path: folderPath,
+    has_client_context: hasClientContext,
+    file_count: fileCount,
+  }
+}
 
 // ─── Window Creation ─────────────────────────────────────────────────────────
 
@@ -103,6 +214,36 @@ app.whenReady().then(async () => {
     shell.openExternal(url)
   })
 
+  // ─── Workspace IPC ───────────────────────────────────────────────────
+
+  ipcMain.handle('openDirectoryDialog', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      properties: ['openDirectory'],
+      title: 'Select Engagement Folder',
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('readEngagement', (_e, folderPath: string) => {
+    return readEngagement(folderPath)
+  })
+
+  ipcMain.handle('getRecents', () => {
+    return getRecents()
+  })
+
+  ipcMain.handle('saveRecent', (_e, entry: RecentFolder) => {
+    return saveRecent(entry)
+  })
+
+  ipcMain.handle('readTextFile', (_e, filePath: string) => {
+    try {
+      if (existsSync(filePath)) return readFileSync(filePath, 'utf-8')
+    } catch { /* read error */ }
+    return null
+  })
+
   // ─── File IPC ────────────────────────────────────────────────────────
 
   ipcMain.handle('openFileDialog', async () => {
@@ -116,8 +257,8 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('openFile', async (_e, filePath: string) => {
-    const { readFileSync } = await import('fs')
-    return readFileSync(filePath)
+    const { readFileSync: readFS } = await import('fs')
+    return readFS(filePath)
   })
 
   ipcMain.handle('saveFile', async (_e, defaultName: string, buffer: ArrayBuffer) => {
@@ -126,8 +267,8 @@ app.whenReady().then(async () => {
       filters: [{ name: 'ZIP', extensions: ['zip'] }],
     })
     if (result.canceled || !result.filePath) return false
-    const { writeFileSync } = await import('fs')
-    writeFileSync(result.filePath, Buffer.from(buffer))
+    const { writeFileSync: writeFS } = await import('fs')
+    writeFS(result.filePath, Buffer.from(buffer))
     return true
   })
 

@@ -148,4 +148,24 @@ export const api = {
         const res = await fetch(`${API_BASE}/outputs/${tenantId}/export`, { method: 'POST' });
         return res.arrayBuffer();
     },
+
+    async saveDocument(tenantId: string, filename: string, content: string, engagementPath: string, subfolder?: string): Promise<{
+        status: 'saved' | 'error';
+        path: string;
+        size_bytes: number;
+        error?: string;
+    }> {
+        const res = await fetch(`${API_BASE}/files/save`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                tenant_id: tenantId,
+                filename,
+                content,
+                engagement_path: engagementPath,
+                subfolder,
+            }),
+        });
+        return res.json();
+    },
 };

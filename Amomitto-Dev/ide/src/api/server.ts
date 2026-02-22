@@ -23,6 +23,7 @@ import { healthCheck as pgHealth } from '../db/postgres.js';
 import { getProviderStatus } from '../router/model-router.js';
 import { ensureConversationTable, saveMessage, getHistory, clearHistory } from '../db/conversations.js';
 import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js';
+import { saveFile } from './files.js';
 
 const app = Fastify({ logger: true });
 
@@ -322,6 +323,24 @@ app.post('/outputs/:tenant_id/export', async (request, reply) => {
     reply.header('Content-Type', 'application/zip');
     reply.header('Content-Disposition', `attachment; filename="${tenant_id}-export-${new Date().toISOString().split('T')[0]}.zip"`);
     return reply.send(zipBuffer);
+});
+
+// ─── File Save ─────────────────────────────────────────────────────────────────────
+
+app.post('/files/save', async (request) => {
+    const { tenant_id, filename, content, subfolder, engagement_path } = request.body as {
+        tenant_id: string;
+        filename: string;
+        content: string;
+        subfolder?: string;
+        engagement_path: string;
+    };
+
+    if (!tenant_id || !filename || !content || !engagement_path) {
+        return { status: 'error', path: '', size_bytes: 0, error: 'tenant_id, filename, content, and engagement_path are required' };
+    }
+
+    return saveFile({ tenant_id, filename, content, subfolder, engagement_path });
 });
 
 // ─── Start ──────────────────────────────────────────────────────────────────

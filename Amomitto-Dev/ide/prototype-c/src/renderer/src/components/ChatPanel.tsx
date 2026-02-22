@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { api, type Manifest, type ChatResponse } from '../api';
 import ActivityLog from './ActivityLog';
 import PromptTemplates from './PromptTemplates';
+import SaveCard from './SaveCard';
 
 interface ChatMessage {
     id: string;
@@ -23,9 +24,39 @@ interface Props {
     onRefresh: () => void;
     framework?: string;
     clientName?: string;
+    engagementPath?: string;
+    pendingMessage?: string | null;
+    onPendingConsumed?: () => void;
 }
 
-export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc' }: Props) {
+// Parse <!-- FILE: name.md --> ... <!-- /FILE --> markers
+function parseFileBlocks(content: string): Array<{ type: 'text'; text: string } | { type: 'file'; filename: string; content: string }> {
+    const parts: Array<{ type: 'text'; text: string } | { type: 'file'; filename: string; content: string }> = [];
+    const regex = /<!-- FILE: (.+?) -->\n?(.*?)\n?<!-- \/FILE -->/gs;
+    let lastIndex = 0;
+    let match;
+
+    while ((match = regex.exec(content)) !== null) {
+        // Text before the file block
+        if (match.index > lastIndex) {
+            const text = content.slice(lastIndex, match.index).trim();
+            if (text) parts.push({ type: 'text', text });
+        }
+        parts.push({ type: 'file', filename: match[1].trim(), content: match[2] });
+        lastIndex = match.index + match[0].length;
+    }
+
+    // Remaining text after last file block
+    const remaining = content.slice(lastIndex).trim();
+    if (remaining) parts.push({ type: 'text', text: remaining });
+
+    // No file blocks found — return original as text
+    if (parts.length === 0) parts.push({ type: 'text', text: content });
+
+    return parts;
+}
+
+export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc', engagementPath, pendingMessage, onPendingConsumed }: Props) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
@@ -72,6 +103,48 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     useEffect(() => {
         localStorage.setItem('amomitto-thinking', String(thinkingEnabled));
     }, [thinkingEnabled]);
+
+    // Auto-send pending messages from Quick Actions
+    useEffect(() => {
+        if (pendingMessage && !sending) {
+            setInput(pendingMessage);
+            onPendingConsumed?.();
+            // Tiny delay to let input state settle then auto-send
+            setTimeout(() => {
+                const fakeInput = pendingMessage;
+                setInput('');
+                const userMsg: ChatMessage = {
+                    id: crypto.randomUUID(),
+                    role: 'user',
+                    content: fakeInput,
+                    timestamp: new Date(),
+                };
+                setMessages(prev => [...prev, userMsg]);
+                setSending(true);
+                api.chat(fakeInput, tenantId, thinkingEnabled).then(response => {
+                    setMessages(prev => [...prev, {
+                        id: crypto.randomUUID(),
+                        role: 'assistant',
+                        content: response.reply,
+                        thinking: response.thinking,
+                        sources: response.sources,
+                        context: response.context,
+                        model: response.model,
+                        latencyMs: response.latencyMs,
+                        timestamp: new Date(),
+                    }]);
+                    onRefresh();
+                }).catch(err => {
+                    setMessages(prev => [...prev, {
+                        id: crypto.randomUUID(),
+                        role: 'assistant',
+                        content: `❌ Error: ${err instanceof Error ? err.message : 'Failed to connect'}`,
+                        timestamp: new Date(),
+                    }]);
+                }).finally(() => setSending(false));
+            }, 100);
+        }
+    }, [pendingMessage]);
 
     const sendMessage = async () => {
         const text = input.trim();
@@ -190,9 +263,21 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
 
                             {msg.role === 'assistant' ? (
                                 <div className="prose-glass text-[13px]">
-                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                        {msg.content}
-                                    </ReactMarkdown>
+                                    {parseFileBlocks(msg.content).map((block, i) =>
+                                        block.type === 'text' ? (
+                                            <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>
+                                                {block.text}
+                                            </ReactMarkdown>
+                                        ) : (
+                                            <SaveCard
+                                                key={i}
+                                                filename={block.filename}
+                                                content={block.content}
+                                                tenantId={tenantId}
+                                                engagementPath={engagementPath || ''}
+                                            />
+                                        )
+                                    )}
                                 </div>
                             ) : (
                                 <p className="text-[13px] text-white">{msg.content}</p>

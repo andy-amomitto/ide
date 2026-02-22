@@ -115,7 +115,14 @@ RULES:
 - Cite specific framework clauses (e.g., CC6.1, A.5.15, PR.AA-01) when referencing controls.
 - If you're unsure about a clause reference, flag it with [VERIFY REF].
 - Never fabricate requirements — if you don't know, say so.
-- Be direct and practical. No corporate filler.`;
+- Be direct and practical. No corporate filler.
+
+FILE CREATION:
+When asked to draft or create a document, wrap the full document content like this:
+<!-- FILE: document-name.md -->
+(full document content here)
+<!-- /FILE -->
+The platform will detect these markers and show a Save button to the user. Always suggest a descriptive filename.`;
 
     if (skillContext) {
         systemPrompt += `\n\nThe following skills are loaded and provide domain expertise:\n${skillContext}`;

@@ -9,18 +9,20 @@ import DocumentCanvas from './components/DocumentCanvas';
 import ChatPanel from './components/ChatPanel';
 import ManifestBar from './components/ManifestBar';
 
+// ─── Workspace Config ────────────────────────────────────────────────────────
+const workspace = {
+    tenant_id: 'serval',
+    client_name: 'Serval',
+    framework: 'soc2',
+    phase: 'type2_preparation',
+    engagement_path: '/Users/andy_amomitto/Amomitto-Dev/Amomitto-Git/serval-engagement',
+};
+
 export default function App() {
     const [manifest, setManifest] = useState<Manifest | null>(null);
     const [backendLive, setBackendLive] = useState(false);
     const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
-
-    // Workspace config
-    const workspace = {
-        tenant_id: 'firmscribe',
-        client_name: 'Firmscribe Inc',
-        framework: 'soc2',
-        phase: 'type2_preparation',
-    };
+    const [pendingMessage, setPendingMessage] = useState<string | null>(null);
 
     // Independent health check — does NOT depend on manifest
     const checkHealth = useCallback(async () => {
@@ -90,6 +92,8 @@ export default function App() {
                             onSelectDoc={setSelectedDoc}
                             manifest={manifest}
                             onRefresh={refreshManifest}
+                            onSendMessage={(msg) => setPendingMessage(msg)}
+                            clientName={workspace.client_name}
                         />
                     </Panel>
                     <Separator className="resize-handle" />
@@ -101,6 +105,9 @@ export default function App() {
                             onRefresh={refreshManifest}
                             framework={workspace.framework}
                             clientName={workspace.client_name}
+                            engagementPath={workspace.engagement_path}
+                            pendingMessage={pendingMessage}
+                            onPendingConsumed={() => setPendingMessage(null)}
                         />
                     </Panel>
                 </Group>

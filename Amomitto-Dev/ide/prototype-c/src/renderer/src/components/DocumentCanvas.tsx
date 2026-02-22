@@ -1,16 +1,20 @@
 import { useState, useEffect } from 'react';
 import { api, type Manifest } from '../api';
 import DocumentViewer from './DocumentViewer';
+import PolicyPicker from './PolicyPicker';
 
 interface Props {
     selectedDoc: string | null;
     onSelectDoc: (doc: string | null) => void;
     manifest: Manifest | null;
     onRefresh: () => void;
+    onSendMessage?: (msg: string) => void;
+    clientName?: string;
 }
 
-export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh }: Props) {
+export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh, onSendMessage, clientName = 'Serval' }: Props) {
     const [skills, setSkills] = useState<{ id: string; name: string; token_count: number }[]>([]);
+    const [policyPickerOpen, setPolicyPickerOpen] = useState(false);
 
     useEffect(() => {
         api.getSkills().then(res => setSkills(res.skills)).catch(() => { });
@@ -25,6 +29,7 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
                 if (evidence) {
                     await api.loadSkill(evidence.id);
                     onRefresh();
+                    onSendMessage?.(`✅ SOC 2 Evidence skill loaded (${evidence.name}). Ready for evidence review, gap analysis, or compliance checks. What would you like to do?`);
                 }
             },
         },
@@ -32,25 +37,40 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
             label: 'Start Gap Assessment',
             icon: '🔍',
             action: async () => {
-                const gap = skills.find(s => s.id.includes('gap') || s.id.includes('assess'));
-                if (gap) {
-                    await api.loadSkill(gap.id);
-                    onRefresh();
-                }
+                // Load both evidence and policy skills
+                const evidence = skills.find(s => s.id.includes('evidence'));
+                const policy = skills.find(s => s.id.includes('policy'));
+                if (evidence) await api.loadSkill(evidence.id);
+                if (policy) await api.loadSkill(policy.id);
+                onRefresh();
+                const today = new Date().toISOString().split('T')[0];
+                onSendMessage?.(`Analyze the loaded documents and produce a SOC 2 gap analysis report for ${clientName}. Structure by Trust Services Category, show covered controls, gaps, and remediation priority. Save as gap-analysis-${today}.md`);
             },
         },
         {
             label: 'Draft Policy',
             icon: '📝',
             action: async () => {
-                const policy = skills.find(s => s.id.includes('policy'));
-                if (policy) {
-                    await api.loadSkill(policy.id);
-                    onRefresh();
-                }
+                setPolicyPickerOpen(true);
             },
         },
     ];
+
+    const handlePolicySelect = async (policyType: string) => {
+        const policy = skills.find(s => s.id.includes('policy'));
+        if (policy) {
+            await api.loadSkill(policy.id);
+            onRefresh();
+        }
+        const labels: Record<string, string> = {
+            'access-control': 'Access Control',
+            'information-security': 'Information Security',
+            'acceptable-use': 'Acceptable Use',
+            'vendor-management': 'Vendor Management',
+        };
+        const label = labels[policyType] || policyType;
+        onSendMessage?.(`Draft a comprehensive ${label} Policy for ${clientName} aligned to SOC 2 requirements. Include scope, policy statements with control references (CC6.x, CC7.x as appropriate), roles and responsibilities, enforcement, and review schedule. Save as ${policyType}-policy.md`);
+    };
 
     // Dashboard — shown when no document is selected
     if (!selectedDoc) {
@@ -74,7 +94,7 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
                                 Analyst Workspace
                             </h1>
                             <p className="text-[12px] text-text-secondary mt-0.5">
-                                SOC 2 Type II · Firmscribe Inc
+                                SOC 2 Type II · {clientName}
                             </p>
                         </div>
                     </div>
@@ -163,6 +183,11 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
                         </div>
                     </div>
                 </div>
+                <PolicyPicker
+                    open={policyPickerOpen}
+                    onClose={() => setPolicyPickerOpen(false)}
+                    onSelect={handlePolicySelect}
+                />
             </div>
         );
     }

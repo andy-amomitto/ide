@@ -163,7 +163,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             </div>
 
             {/* Messages */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+            <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-3 py-3 space-y-3">
                 {messages.length === 0 && (
                     <div className="flex flex-col items-center justify-center h-full gap-3 opacity-40">
                         <span className="text-[13px] text-text-tertiary text-center leading-relaxed">

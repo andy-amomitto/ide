@@ -21,6 +21,7 @@ import { routeTask, clearRoutingCache } from '../skills/router.js';
 import { healthCheck as qdrantHealth } from '../db/qdrant.js';
 import { healthCheck as pgHealth } from '../db/postgres.js';
 import { getProviderStatus } from '../router/model-router.js';
+import { ensureConversationTable, saveMessage, getHistory, clearHistory } from '../db/conversations.js';
 
 const app = Fastify({ logger: true });
 
@@ -215,9 +216,14 @@ app.post('/chat', async (request) => {
     const startTime = Date.now();
     pipelineEvents.emit_event({ type: 'info', step: 'embed', message: thinking ? 'Thinking... (budget: 10k tokens)' : 'Embedding message...' });
 
+    const tenantId = tenant_id || 'firmscribe';
+
+    // Save user message to DB
+    await saveMessage({ tenantId, role: 'user', content: message });
+
     const response = await chat({
         message,
-        tenantId: tenant_id || 'firmscribe',
+        tenantId,
         framework,
         history,
         thinking,
@@ -230,7 +236,34 @@ app.post('/chat', async (request) => {
         message: `Response received (${elapsed}s)`,
     });
 
+    // Save assistant response to DB
+    await saveMessage({
+        tenantId,
+        role: 'assistant',
+        content: response.reply,
+        thinking: response.thinking,
+        sources: response.sources,
+        skillsActive: response.context?.skills_used,
+        tokensUsed: response.context?.total_context_tokens,
+        latencyMs: response.latencyMs,
+    });
+
     return response;
+});
+
+// ─── Conversation History ───────────────────────────────────────────────────
+
+app.get('/conversations/:tenant_id', async (request) => {
+    const { tenant_id } = request.params as { tenant_id: string };
+    const { limit } = request.query as { limit?: string };
+    const messages = await getHistory(tenant_id, limit ? parseInt(limit) : 50);
+    return { messages };
+});
+
+app.delete('/conversations/:tenant_id', async (request) => {
+    const { tenant_id } = request.params as { tenant_id: string };
+    const deleted = await clearHistory(tenant_id);
+    return { status: 'cleared', deleted };
 });
 
 // ─── SSE Events ─────────────────────────────────────────────────────────────
@@ -265,6 +298,14 @@ app.get('/events', (request, reply) => {
 const PORT = parseInt(process.env.API_PORT || '3000', 10);
 
 export async function startServer() {
+    // Ensure conversation table exists
+    try {
+        await ensureConversationTable();
+        console.log('Conversation table ready');
+    } catch (err) {
+        console.warn('Could not ensure conversation table:', err);
+    }
+
     // Pre-discover skills on startup
     console.log('Discovering skills...');
     const skills = await discoverSkills();

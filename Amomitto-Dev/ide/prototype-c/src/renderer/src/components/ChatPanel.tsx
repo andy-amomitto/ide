@@ -32,6 +32,30 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
     });
     const scrollRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+    const [historyLoaded, setHistoryLoaded] = useState(false);
+
+    // Load conversation history on mount
+    useEffect(() => {
+        if (historyLoaded) return;
+        api.getConversations(tenantId).then(({ messages: stored }) => {
+            const restored: ChatMessage[] = stored.map(m => ({
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                thinking: m.thinking || undefined,
+                sources: m.sources || undefined,
+                context: m.skills_active ? {
+                    skills_used: m.skills_active,
+                    chunks_retrieved: 0,
+                    total_context_tokens: m.tokens_used || 0,
+                } : undefined,
+                latencyMs: m.latency_ms || undefined,
+                timestamp: new Date(m.created_at),
+            }));
+            setMessages(restored);
+            setHistoryLoaded(true);
+        }).catch(() => setHistoryLoaded(true));
+    }, [tenantId, historyLoaded]);
 
     // Auto-scroll on new messages
     useEffect(() => {
@@ -103,16 +127,28 @@ export default function ChatPanel({ tenantId, onRefresh }: Props) {
                         @grc
                     </span>
                 </div>
-                <button
-                    onClick={() => setThinkingEnabled(!thinkingEnabled)}
-                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium transition-all ${thinkingEnabled
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={async () => {
+                            await api.clearConversations(tenantId);
+                            setMessages([]);
+                        }}
+                        className="text-[10px] text-text-tertiary hover:text-white transition-colors"
+                        title="New conversation — clears history"
+                    >
+                        + New
+                    </button>
+                    <button
+                        onClick={() => setThinkingEnabled(!thinkingEnabled)}
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium transition-all ${thinkingEnabled
                             ? 'bg-accent/20 text-accent border border-accent/30'
                             : 'bg-white/[0.04] text-text-tertiary border border-white/[0.06]'
-                        }`}
-                    title={thinkingEnabled ? 'Extended thinking ON — shows reasoning process' : 'Extended thinking OFF — faster responses'}
-                >
-                    🧠 Thinking: {thinkingEnabled ? 'ON' : 'OFF'}
-                </button>
+                            }`}
+                        title={thinkingEnabled ? 'Extended thinking ON — shows reasoning process' : 'Extended thinking OFF — faster responses'}
+                    >
+                        🧠 {thinkingEnabled ? 'ON' : 'OFF'}
+                    </button>
+                </div>
             </div>
 
             {/* Messages */}

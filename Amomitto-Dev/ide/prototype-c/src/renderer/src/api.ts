@@ -102,4 +102,26 @@ export const api = {
         });
         return res.json();
     },
+
+    async getConversations(tenantId: string, limit = 50): Promise<{
+        messages: Array<{
+            id: string;
+            role: 'user' | 'assistant';
+            content: string;
+            thinking: string | null;
+            sources: any[] | null;
+            skills_active: string[] | null;
+            tokens_used: number | null;
+            latency_ms: number | null;
+            created_at: string;
+        }>
+    }> {
+        const res = await fetch(`${API_BASE}/conversations/${tenantId}?limit=${limit}`);
+        return res.json();
+    },
+
+    async clearConversations(tenantId: string): Promise<{ status: string; deleted: number }> {
+        const res = await fetch(`${API_BASE}/conversations/${tenantId}`, { method: 'DELETE' });
+        return res.json();
+    },
 };

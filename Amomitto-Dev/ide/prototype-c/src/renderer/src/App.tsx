@@ -1,17 +1,18 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Panel, Group, Separator } from 'react-resizable-panels';
 import { api, type Manifest } from './api';
-import WorkspaceBar, { type WorkspaceTab } from './components/WorkspaceBar';
+import WorkspaceBar from './components/WorkspaceBar';
 import SkillsPanel from './components/SkillsPanel';
+import IntegrationsPanel from './components/IntegrationsPanel';
+import OutputsPanel from './components/OutputsPanel';
 import DocumentCanvas from './components/DocumentCanvas';
 import ChatPanel from './components/ChatPanel';
 import ManifestBar from './components/ManifestBar';
-import BrowserTab from './components/BrowserTab';
 
 export default function App() {
     const [manifest, setManifest] = useState<Manifest | null>(null);
     const [backendLive, setBackendLive] = useState(false);
     const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<WorkspaceTab>('analyst');
 
     // Workspace config
     const workspace = {
@@ -19,36 +20,38 @@ export default function App() {
         client_name: 'Firmscribe Inc',
         framework: 'soc2',
         phase: 'type2_preparation',
-        bookmarks: [
-            { name: 'Vanta', url: 'https://app.vanta.com' },
-            { name: 'AWS Console', url: 'https://console.aws.amazon.com' },
-            { name: 'Google Admin', url: 'https://admin.google.com' },
-        ],
     };
 
-    const refreshManifest = useCallback(async () => {
+    // Independent health check — does NOT depend on manifest
+    const checkHealth = useCallback(async () => {
         try {
-            const m = await api.getManifest();
-            setManifest(m);
-            setBackendLive(true);
+            const h = await api.health();
+            setBackendLive(h.status === 'healthy');
         } catch {
             setBackendLive(false);
         }
     }, []);
 
-    // Poll manifest every 5s
-    useEffect(() => {
-        refreshManifest();
-        const interval = setInterval(refreshManifest, 5000);
-        return () => clearInterval(interval);
-    }, [refreshManifest]);
-
-    // Hide browser view when switching away from browser tab
-    useEffect(() => {
-        if (activeTab !== 'browser' && window.electronAPI) {
-            window.electronAPI.browserHideAll();
+    const refreshManifest = useCallback(async () => {
+        try {
+            const m = await api.getManifest();
+            setManifest(m);
+        } catch {
+            // Manifest failure should NOT set backend offline
         }
-    }, [activeTab]);
+    }, []);
+
+    // Poll health + manifest every 5s independently
+    useEffect(() => {
+        checkHealth();
+        refreshManifest();
+        const healthInterval = setInterval(checkHealth, 5000);
+        const manifestInterval = setInterval(refreshManifest, 5000);
+        return () => {
+            clearInterval(healthInterval);
+            clearInterval(manifestInterval);
+        };
+    }, [checkHealth, refreshManifest]);
 
     return (
         <div className="flex flex-col h-screen w-screen overflow-hidden">
@@ -58,53 +61,46 @@ export default function App() {
                 framework={workspace.framework}
                 phase={workspace.phase}
                 backendLive={backendLive}
-                activeTab={activeTab}
-                onTabChange={setActiveTab}
             />
 
-            {/* Main Content Area */}
-            <div className="flex flex-1 gap-[1px] p-2 pt-0 overflow-hidden">
-                {/* Skills Panel — always visible, 240px fixed */}
-                <SkillsPanel
-                    manifest={manifest}
-                    onRefresh={refreshManifest}
-                />
-
-                {/* Tab content */}
-                {activeTab === 'analyst' && (
-                    <>
+            {/* Main Content Area — Analyst view always active */}
+            <div className="flex-1 p-2 pt-0 overflow-hidden">
+                <Group orientation="horizontal" className="h-full">
+                    {/* Left Sidebar — Skills + Integrations */}
+                    <Panel id="left" defaultSize="18%" minSize="12%" maxSize="35%">
+                        <div className="flex flex-col gap-[1px] h-full overflow-hidden">
+                            <SkillsPanel
+                                manifest={manifest}
+                                onRefresh={refreshManifest}
+                                onSelectDoc={setSelectedDoc}
+                            />
+                            <OutputsPanel
+                                tenantId={workspace.tenant_id}
+                                onOpenFile={setSelectedDoc}
+                            />
+                            <IntegrationsPanel />
+                        </div>
+                    </Panel>
+                    <Separator className="resize-handle" />
+                    {/* Document Canvas — center */}
+                    <Panel id="center" defaultSize="55%" minSize="30%">
                         <DocumentCanvas
                             selectedDoc={selectedDoc}
                             onSelectDoc={setSelectedDoc}
+                            manifest={manifest}
+                            onRefresh={refreshManifest}
                         />
+                    </Panel>
+                    <Separator className="resize-handle" />
+                    {/* Chat Panel — right */}
+                    <Panel id="right" defaultSize="27%" minSize="20%" maxSize="45%">
                         <ChatPanel
                             tenantId={workspace.tenant_id}
                             manifest={manifest}
                             onRefresh={refreshManifest}
                         />
-                    </>
-                )}
-
-                {activeTab === 'research' && (
-                    <>
-                        <DocumentCanvas
-                            selectedDoc={selectedDoc}
-                            onSelectDoc={setSelectedDoc}
-                        />
-                        <ChatPanel
-                            tenantId={workspace.tenant_id}
-                            manifest={manifest}
-                            onRefresh={refreshManifest}
-                        />
-                    </>
-                )}
-
-                {activeTab === 'browser' && (
-                    <BrowserTab
-                        tenantId={workspace.tenant_id}
-                        bookmarks={workspace.bookmarks}
-                    />
-                )}
+                    </Panel>
+                </Group>
             </div>
 
             {/* Manifest Bar — 40px */}

@@ -124,4 +124,23 @@ export const api = {
         const res = await fetch(`${API_BASE}/conversations/${tenantId}`, { method: 'DELETE' });
         return res.json();
     },
+
+    async getOutputs(tenantId: string): Promise<{
+        outputs: Array<{
+            id: string;
+            filename: string;
+            file_path: string;
+            file_type: string | null;
+            size_bytes: number | null;
+            created_at: string;
+        }>
+    }> {
+        const res = await fetch(`${API_BASE}/outputs/${tenantId}`);
+        return res.json();
+    },
+
+    async deleteOutput(id: string): Promise<{ status: string }> {
+        const res = await fetch(`${API_BASE}/outputs/${id}`, { method: 'DELETE' });
+        return res.json();
+    },
 };

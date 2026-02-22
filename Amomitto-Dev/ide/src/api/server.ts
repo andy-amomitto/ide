@@ -22,6 +22,7 @@ import { healthCheck as qdrantHealth } from '../db/qdrant.js';
 import { healthCheck as pgHealth } from '../db/postgres.js';
 import { getProviderStatus } from '../router/model-router.js';
 import { ensureConversationTable, saveMessage, getHistory, clearHistory } from '../db/conversations.js';
+import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js';
 
 const app = Fastify({ logger: true });
 
@@ -293,17 +294,31 @@ app.get('/events', (request, reply) => {
     });
 });
 
+// ─── Outputs ─────────────────────────────────────────────────────────────────────
+
+app.get('/outputs/:tenant_id', async (request) => {
+    const { tenant_id } = request.params as { tenant_id: string };
+    const outputs = await listOutputs(tenant_id);
+    return { outputs };
+});
+
+app.delete('/outputs/:id', async (request) => {
+    const { id } = request.params as { id: string };
+    const deleted = await deleteOutput(id);
+    return { status: deleted ? 'deleted' : 'not_found' };
+});
+
 // ─── Start ──────────────────────────────────────────────────────────────────
 
 const PORT = parseInt(process.env.API_PORT || '3000', 10);
 
 export async function startServer() {
-    // Ensure conversation table exists
     try {
         await ensureConversationTable();
-        console.log('Conversation table ready');
+        await ensureOutputsTable();
+        console.log('Database tables ready');
     } catch (err) {
-        console.warn('Could not ensure conversation table:', err);
+        console.warn('Could not ensure database tables:', err);
     }
 
     // Pre-discover skills on startup

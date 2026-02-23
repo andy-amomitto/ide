@@ -30,11 +30,22 @@ function getFileColor(name: string): string {
     return '#6b7280';
 }
 
-function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
+function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, renameValue, onRenameStart, onRenameChange, onRenameCommit, onRenameCancel, newFileDir, newFileName, onNewFileChange, onNewFileCommit, onNewFileCancel }: {
     nodes: FileTreeNode[];
     depth: number;
     selectedFile: string | null;
     onSelect: (path: string) => void;
+    renamingPath: string | null;
+    renameValue: string;
+    onRenameStart: (path: string, name: string) => void;
+    onRenameChange: (val: string) => void;
+    onRenameCommit: () => void;
+    onRenameCancel: () => void;
+    newFileDir: string | null;
+    newFileName: string;
+    onNewFileChange: (val: string) => void;
+    onNewFileCommit: () => void;
+    onNewFileCancel: () => void;
 }) {
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -42,7 +53,7 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
         <>
             {nodes.map(node => {
                 if (node.type === 'directory') {
-                    const isOpen = expanded[node.path] ?? (depth === 0); // auto-expand top level
+                    const isOpen = expanded[node.path] ?? (depth === 0);
                     return (
                         <div key={node.path}>
                             <div
@@ -64,8 +75,37 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
                                     depth={depth + 1}
                                     selectedFile={selectedFile}
                                     onSelect={onSelect}
+                                    renamingPath={renamingPath}
+                                    renameValue={renameValue}
+                                    onRenameStart={onRenameStart}
+                                    onRenameChange={onRenameChange}
+                                    onRenameCommit={onRenameCommit}
+                                    onRenameCancel={onRenameCancel}
+                                    newFileDir={newFileDir}
+                                    newFileName={newFileName}
+                                    onNewFileChange={onNewFileChange}
+                                    onNewFileCommit={onNewFileCommit}
+                                    onNewFileCancel={onNewFileCancel}
                                 />
                             )}
+                        </div>
+                    );
+                }
+
+                // File node — inline rename mode
+                if (renamingPath === node.path) {
+                    return (
+                        <div key={node.path} className="flex items-center h-[22px]" style={{ paddingLeft: `${8 + depth * 14 + 16}px` }}>
+                            <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: getFileColor(node.name) }} />
+                            <input
+                                autoFocus
+                                value={renameValue}
+                                onChange={e => onRenameChange(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Enter') onRenameCommit(); if (e.key === 'Escape') onRenameCancel(); }}
+                                onBlur={onRenameCommit}
+                                className="bg-transparent text-[11px] text-white outline-none border-b border-accent w-full"
+                                style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}
+                            />
                         </div>
                     );
                 }
@@ -83,6 +123,7 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
                         onMouseEnter={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : 'rgba(255,255,255,0.06)')}
                         onMouseLeave={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : '')}
                         onClick={() => onSelect(node.path)}
+                        onDoubleClick={() => onRenameStart(node.path, node.name)}
                         title={node.path}
                     >
                         <span
@@ -95,6 +136,22 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
                     </div>
                 );
             })}
+            {/* Inline new file input — appears at this depth when newFileDir matches parent */}
+            {newFileDir && depth === 0 && (
+                <div className="flex items-center h-[22px]" style={{ paddingLeft: `${8 + depth * 14 + 16}px` }}>
+                    <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: '#4a9eff' }} />
+                    <input
+                        autoFocus
+                        value={newFileName}
+                        onChange={e => onNewFileChange(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') onNewFileCommit(); if (e.key === 'Escape') onNewFileCancel(); }}
+                        onBlur={() => { if (newFileName.trim()) onNewFileCommit(); else onNewFileCancel(); }}
+                        placeholder="filename.md"
+                        className="bg-transparent text-[11px] text-white outline-none border-b border-accent w-full placeholder:text-text-tertiary"
+                        style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}
+                    />
+                </div>
+            )}
         </>
     );
 }
@@ -113,6 +170,34 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
     useEffect(() => {
         api.getSkills().then(r => setSkills(r.skills)).catch(() => { });
     }, []);
+
+    const [renamingPath, setRenamingPath] = useState<string | null>(null);
+    const [renameValue, setRenameValue] = useState('');
+    const [newFileDir, setNewFileDir] = useState<string | null>(null);
+    const [newFileName, setNewFileName] = useState('');
+
+    const handleRenameCommit = async () => {
+        if (!renamingPath || !renameValue.trim()) { setRenamingPath(null); return; }
+        const dir = renamingPath.replace(/\/[^/]+$/, '');
+        const newPath = `${dir}/${renameValue.trim()}`;
+        if (newPath !== renamingPath) {
+            await window.electronAPI?.renameFile(renamingPath, newPath);
+            onRefresh();
+        }
+        setRenamingPath(null);
+    };
+
+    const handleNewFileCommit = async () => {
+        if (!newFileDir || !newFileName.trim()) { setNewFileDir(null); setNewFileName(''); return; }
+        const fullPath = `${newFileDir}/${newFileName.trim()}`;
+        await window.electronAPI?.writeTextFile(fullPath, '');
+        setNewFileDir(null);
+        setNewFileName('');
+        onRefresh();
+        setTimeout(() => onSelectDoc(fullPath), 300);
+    };
+
+    // ... (rest of component continues below)
 
     const loadedSkills = manifest?.skills_loaded || [];
 
@@ -205,34 +290,16 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                     </span>
                     <div className="flex items-center gap-1">
                         <button
-                            onClick={async () => {
-                                const name = window.prompt('New file name (e.g. notes.md):');
-                                if (!name || !name.trim()) return;
-                                const root = engagementPath || (folderTree?.[0]?.path ? folderTree[0].path.replace(/\/[^/]+$/, '') : '');
+                            onClick={() => {
+                                const root = engagementPath || '';
                                 if (!root) return;
-                                const fullPath = `${root}/${name.trim()}`;
-                                await window.electronAPI?.writeTextFile(fullPath, '');
-                                onRefresh();
-                                // Brief delay to let tree refresh, then open
-                                setTimeout(() => onSelectDoc(fullPath), 300);
+                                setNewFileDir(root);
+                                setNewFileName('');
                             }}
                             className="w-4 h-4 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors text-[11px] leading-none"
                             title="New file"
                         >
                             📄
-                        </button>
-                        <button
-                            onClick={async () => {
-                                const files = await window.electronAPI?.openFileDialog();
-                                if (files && files.length > 0) {
-                                    for (const f of files) { await api.addDoc(f); }
-                                    onRefresh();
-                                }
-                            }}
-                            className="w-4 h-4 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors text-[14px] leading-none"
-                            title="Add existing file"
-                        >
-                            +
                         </button>
                         <button
                             onClick={onRefresh}
@@ -262,6 +329,17 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                                 setSelectedFile(path);
                                 onSelectDoc(path);
                             }}
+                            renamingPath={renamingPath}
+                            renameValue={renameValue}
+                            onRenameStart={(path, name) => { setRenamingPath(path); setRenameValue(name); }}
+                            onRenameChange={setRenameValue}
+                            onRenameCommit={handleRenameCommit}
+                            onRenameCancel={() => setRenamingPath(null)}
+                            newFileDir={newFileDir}
+                            newFileName={newFileName}
+                            onNewFileChange={setNewFileName}
+                            onNewFileCommit={handleNewFileCommit}
+                            onNewFileCancel={() => { setNewFileDir(null); setNewFileName(''); }}
                         />
                     ) : (
                         <>

@@ -301,6 +301,16 @@ app.whenReady().then(async () => {
     }
   })
 
+  ipcMain.handle('renameFile', (_e, oldPath: string, newPath: string) => {
+    try {
+      const { renameSync } = require('fs')
+      renameSync(oldPath, newPath)
+      return true
+    } catch {
+      return false
+    }
+  })
+
   ipcMain.handle('scanEngagementFolder', (_e, folderPath: string) => {
     if (!existsSync(folderPath)) return []
     return scanFolder(folderPath)

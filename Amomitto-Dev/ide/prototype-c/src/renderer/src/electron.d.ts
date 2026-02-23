@@ -37,6 +37,7 @@ interface ElectronAPI {
     saveRecent: (entry: RecentFolder) => Promise<RecentFolder[]>;
     readTextFile: (filePath: string) => Promise<string | null>;
     writeTextFile: (filePath: string, content: string) => Promise<boolean>;
+    renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
     scanEngagementFolder: (folderPath: string) => Promise<FileTreeNode[]>;
     onToggleTerminal: (callback: () => void) => () => void;
 }

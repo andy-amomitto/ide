@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveRecent: (entry: { path: string; client_name: string; framework: string; last_opened: string }) => ipcRenderer.invoke('saveRecent', entry),
   readTextFile: (filePath: string) => ipcRenderer.invoke('readTextFile', filePath),
   writeTextFile: (filePath: string, content: string) => ipcRenderer.invoke('writeTextFile', filePath, content),
+  renameFile: (oldPath: string, newPath: string) => ipcRenderer.invoke('renameFile', oldPath, newPath),
   scanEngagementFolder: (folderPath: string) => ipcRenderer.invoke('scanEngagementFolder', folderPath),
   onToggleTerminal: (callback: () => void) => {
     ipcRenderer.on('toggle-terminal', callback)

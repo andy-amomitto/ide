@@ -361,7 +361,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 {messages.map(msg => (
                     <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                         <div className={`max-w-[92%] ${msg.role === 'user' ? 'bg-accent/15 border border-accent/20 px-3 py-2' : 'px-3 py-2'}`}>
-                            {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} />}
+                            {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} isStreaming={msg.streaming} />}
                             {msg.role === 'assistant' ? (
                                 <StreamingMessage msg={msg} tenantId={tenantId} engagementPath={engagementPath || ''}
                                     onStreamDone={() => setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, streaming: false } : m))} />
@@ -477,9 +477,30 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
 
 // ─── Thinking Block ──────────────────────────────────────────────────────────
 
-function ThinkingBlock({ thinking, latencyMs }: { thinking: string; latencyMs?: number }) {
-    const [open, setOpen] = useState(false);
+function ThinkingBlock({ thinking, latencyMs, isStreaming }: { thinking: string; latencyMs?: number; isStreaming?: boolean }) {
+    const [open, setOpen] = useState(!!isStreaming); // Auto-expand for new messages
+    const [thinkingChars, setThinkingChars] = useState(isStreaming ? 0 : thinking.length);
     const duration = latencyMs ? `${(latencyMs / 1000).toFixed(1)}s` : '';
+
+    // Typewriter for thinking text
+    useEffect(() => {
+        if (thinkingChars >= thinking.length) return;
+        const timer = setTimeout(() => {
+            setThinkingChars(prev => Math.min(prev + 30, thinking.length));
+        }, 16);
+        return () => clearTimeout(timer);
+    }, [thinkingChars, thinking.length]);
+
+    // Auto-collapse when streaming is done
+    useEffect(() => {
+        if (!isStreaming && open && thinkingChars >= thinking.length) {
+            const timer = setTimeout(() => setOpen(false), 2000);
+            return () => clearTimeout(timer);
+        }
+        return undefined;
+    }, [isStreaming, open, thinkingChars, thinking.length]);
+
+    const displayThinking = thinking.slice(0, thinkingChars);
 
     return (
         <div className="mb-2 pb-2 border-b border-white/[0.04]">
@@ -499,7 +520,8 @@ function ThinkingBlock({ thinking, latencyMs }: { thinking: string; latencyMs?: 
                         fontFamily: "'SF Mono', Menlo, monospace",
                     }}
                 >
-                    {thinking}
+                    {displayThinking}
+                    {thinkingChars < thinking.length && <span className="inline-block w-1 h-2.5 bg-text-tertiary/40 animate-pulse ml-0.5 align-middle" />}
                 </div>
             )}
         </div>

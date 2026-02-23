@@ -73,11 +73,17 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     const [conversationList, setConversationList] = useState<Array<{ conversation_id: string; preview: string; message_count: number; last_active: string }>>([]);
     const [showConvDropdown, setShowConvDropdown] = useState(false);
 
-    // Load conversation list
+    // Refresh conversation list from server
+    const refreshConvList = () => {
+        api.listConversations(tenantId).then(({ conversations }) => {
+            setConversationList(conversations || []);
+        }).catch(() => { });
+    };
+
+    // Load conversation list on mount + load most recent conversation
     useEffect(() => {
         api.listConversations(tenantId).then(({ conversations }) => {
             setConversationList(conversations || []);
-            // If there are existing conversations, load the most recent one
             if (conversations?.length > 0 && !historyLoaded) {
                 setConversationId(conversations[0].conversation_id);
             }
@@ -148,6 +154,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                         timestamp: new Date(),
                     }]);
                     onRefresh();
+                    refreshConvList();
                 }).catch(err => {
                     setMessages(prev => [...prev, {
                         id: crypto.randomUUID(),
@@ -193,6 +200,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
 
             setMessages(prev => [...prev, assistantMsg]);
             onRefresh();
+            refreshConvList();
         } catch (err) {
             const errorMsg: ChatMessage = {
                 id: crypto.randomUUID(),
@@ -213,7 +221,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">Chat</span>
-                    <span className="text-[10px] text-text-tertiary font-mono">@grc</span>
+                    <span className="text-[10px] text-text-tertiary font-mono">@{framework || 'analyst'}</span>
                 </div>
                 <div className="flex items-center gap-2 relative">
                     <button onClick={() => { setConversationId(crypto.randomUUID()); setMessages([]); }}

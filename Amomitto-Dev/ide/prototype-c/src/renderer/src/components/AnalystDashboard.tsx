@@ -52,55 +52,11 @@ interface Props {
     engagementPath?: string;
 }
 
-// ─── Stubbed Data (replaced by API calls when keys are configured) ──────────
-
-const STUB_VANTA_TESTS: VantaTest[] = [
-    { id: 'v1', title: 'Access Reviews Configured', status: 'failing', domain: 'Access Control', severity: 'high', description: 'Quarterly access reviews not configured for production systems', remediation: 'Enable access review workflow in Vanta for all production system groups' },
-    { id: 'v2', title: 'MFA on All Accounts', status: 'failing', domain: 'Access Control', severity: 'critical', description: '2 accounts without MFA enabled', remediation: 'Enforce MFA for users: ops-deploy@, legacy-api@' },
-    { id: 'v3', title: 'Vulnerability Scanning', status: 'failing', domain: 'Risk Management', severity: 'high', description: 'No vulnerability scanning tool connected', remediation: 'Connect Snyk, Dependabot, or similar scanner to Vanta' },
-    { id: 'v4', title: 'Security Awareness Training', status: 'failing', domain: 'People', severity: 'medium', description: '3 employees have not completed annual security training', remediation: 'Send training reminders to outstanding employees' },
-    { id: 'v5', title: 'Encryption at Rest', status: 'failing', domain: 'Encryption', severity: 'high', description: 'S3 bucket "legacy-exports" not encrypted', remediation: 'Enable SSE-S3 or SSE-KMS on the legacy-exports bucket' },
-    { id: 'v6', title: 'Incident Response Plan', status: 'failing', domain: 'Incident Response', severity: 'medium', description: 'IR plan not uploaded or last reviewed >12 months ago', remediation: 'Upload current IR plan document to Vanta' },
-];
-
-const STUB_JIRA_TICKETS: JiraTicket[] = [
-    { key: 'AMO-156', summary: 'Complete access control policy for SOC 2', status: 'In Progress', priority: 'High', assignee: 'Andy', updated: '2h ago', url: '#' },
-    { key: 'AMO-153', summary: 'Upload MFA evidence screenshots', status: 'To Do', priority: 'Highest', assignee: 'Andy', updated: '4h ago', url: '#' },
-    { key: 'AMO-149', summary: 'Vendor risk assessment — AWS', status: 'In Progress', priority: 'Medium', updated: '1d ago', url: '#' },
-    { key: 'AMO-147', summary: 'Draft incident response runbook', status: 'To Do', priority: 'High', assignee: 'Andy', updated: '2d ago', url: '#' },
-    { key: 'AMO-142', summary: 'Configure vulnerability scanning pipeline', status: 'To Do', priority: 'Medium', updated: '3d ago', url: '#' },
-];
-
-// ─── Severity Badges ────────────────────────────────────────────────────────
-
-const SEVERITY_COLORS: Record<string, string> = {
-    critical: 'bg-red-500/20 text-red-400 border-red-500/30',
-    high: 'bg-orange-500/15 text-orange-400 border-orange-500/25',
-    medium: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/25',
-    low: 'bg-blue-500/15 text-blue-400 border-blue-500/25',
-};
-
-const PRIORITY_COLORS: Record<string, string> = {
-    Highest: 'text-red-400',
-    High: 'text-orange-400',
-    Medium: 'text-yellow-400',
-    Low: 'text-blue-400',
-    Lowest: 'text-text-tertiary',
-};
-
-const PRIORITY_ICONS: Record<string, string> = {
-    Highest: '⬆️',
-    High: '↑',
-    Medium: '→',
-    Low: '↓',
-    Lowest: '⬇️',
-};
-
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, onSelectDoc, clientName, framework, engagementPath }: Props) {
-    const [vantaTests, setVantaTests] = useState<VantaTest[]>(STUB_VANTA_TESTS);
-    const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>(STUB_JIRA_TICKETS);
+    const [vantaTests, setVantaTests] = useState<VantaTest[]>([]);
+    const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>([]);
     const [recentFiles, setRecentFiles] = useState<RecentFile[]>([]);
     const [expandedTest, setExpandedTest] = useState<string | null>(null);
     const [skills, setSkills] = useState<{ id: string; name: string; description: string }[]>([]);
@@ -232,36 +188,49 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                         <h2 className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
                             <span className="text-red-400">●</span> Vanta — Failing Tests
                         </h2>
-                        <span className="text-[10px] text-text-tertiary">{vantaTests.length} failing</span>
+                        {vantaTests.length > 0 && <span className="text-[10px] text-text-tertiary">{vantaTests.length} failing</span>}
                     </div>
-                    <div className="space-y-1">
-                        {vantaTests.map(test => (
-                            <div key={test.id}>
-                                <button
-                                    onClick={() => setExpandedTest(expandedTest === test.id ? null : test.id)}
-                                    className="w-full flex items-center gap-2 px-3 py-2 glass-card hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
-                                >
-                                    <span className={`text-[8px] transition-transform duration-150 ${expandedTest === test.id ? 'rotate-90' : ''}`}>▸</span>
-                                    <span className="text-[11px] text-text-primary flex-1 truncate">{test.title}</span>
-                                    <span className={`text-[9px] px-1.5 py-0.5 rounded border ${SEVERITY_COLORS[test.severity]}`}>
-                                        {test.severity}
-                                    </span>
-                                    <span className="text-[9px] text-text-tertiary">{test.domain}</span>
-                                </button>
-                                {expandedTest === test.id && (
-                                    <div className="mx-3 mb-1 px-3 py-2 text-[10px] text-text-tertiary leading-relaxed"
-                                        style={{ borderLeft: '2px solid rgba(244, 71, 71, 0.2)', background: 'rgba(244, 71, 71, 0.03)' }}>
-                                        <div className="mb-1">{test.description}</div>
-                                        {test.remediation && (
-                                            <div className="text-text-secondary">
-                                                <span className="text-[9px] text-text-tertiary">Fix: </span>{test.remediation}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
+                    {vantaTests.length === 0 ? (
+                        <div className="glass-card px-4 py-4 text-center">
+                            <div className="text-[20px] mb-1 opacity-40">🔗</div>
+                            <div className="text-[11px] text-text-tertiary">
+                                Add <span className="font-mono text-text-secondary">vanta_api_key</span> to <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span>
                             </div>
-                        ))}
-                    </div>
+                        </div>
+                    ) : (
+                        <div className="space-y-1">
+                            {vantaTests.map(test => (
+                                <div key={test.id}>
+                                    <button
+                                        onClick={() => setExpandedTest(expandedTest === test.id ? null : test.id)}
+                                        className="w-full flex items-center gap-2 px-3 py-2 glass-card hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
+                                    >
+                                        <span className={`text-[8px] transition-transform duration-150 ${expandedTest === test.id ? 'rotate-90' : ''}`}>▸</span>
+                                        <span className="text-[11px] text-text-primary flex-1 truncate">{test.title}</span>
+                                        <span className={`text-[9px] px-1.5 py-0.5 rounded border ${test.severity === 'critical' ? 'bg-red-500/20 text-red-400 border-red-500/30' :
+                                                test.severity === 'high' ? 'bg-orange-500/15 text-orange-400 border-orange-500/25' :
+                                                    test.severity === 'medium' ? 'bg-yellow-500/15 text-yellow-400 border-yellow-500/25' :
+                                                        'bg-blue-500/15 text-blue-400 border-blue-500/25'
+                                            }`}>
+                                            {test.severity}
+                                        </span>
+                                        <span className="text-[9px] text-text-tertiary">{test.domain}</span>
+                                    </button>
+                                    {expandedTest === test.id && (
+                                        <div className="mx-3 mb-1 px-3 py-2 text-[10px] text-text-tertiary leading-relaxed"
+                                            style={{ borderLeft: '2px solid rgba(244, 71, 71, 0.2)', background: 'rgba(244, 71, 71, 0.03)' }}>
+                                            <div className="mb-1">{test.description}</div>
+                                            {test.remediation && (
+                                                <div className="text-text-secondary">
+                                                    <span className="text-[9px] text-text-tertiary">Fix: </span>{test.remediation}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 {/* Jira Tickets */}
@@ -270,27 +239,40 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                         <h2 className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
                             <span className="text-accent">●</span> Jira — Open Tickets
                         </h2>
-                        <span className="text-[10px] text-text-tertiary">{jiraTickets.length} open</span>
+                        {jiraTickets.length > 0 && <span className="text-[10px] text-text-tertiary">{jiraTickets.length} open</span>}
                     </div>
-                    <div className="space-y-1">
-                        {jiraTickets.map(ticket => (
-                            <button
-                                key={ticket.key}
-                                onClick={() => {
-                                    if (ticket.url !== '#') window.electronAPI?.openExternal(ticket.url);
-                                }}
-                                className="w-full flex items-center gap-2 px-3 py-2 glass-card hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
-                            >
-                                <span className={`text-[10px] ${PRIORITY_COLORS[ticket.priority]}`}>
-                                    {PRIORITY_ICONS[ticket.priority]}
-                                </span>
-                                <span className="text-[10px] text-accent/70 font-mono shrink-0">{ticket.key}</span>
-                                <span className="text-[11px] text-text-primary flex-1 truncate">{ticket.summary}</span>
-                                <span className="text-[9px] text-text-tertiary px-1.5 py-0.5 rounded bg-white/[0.04]">{ticket.status}</span>
-                                <span className="text-[9px] text-text-tertiary">{ticket.updated}</span>
-                            </button>
-                        ))}
-                    </div>
+                    {jiraTickets.length === 0 ? (
+                        <div className="glass-card px-4 py-4 text-center">
+                            <div className="text-[20px] mb-1 opacity-40">🔗</div>
+                            <div className="text-[11px] text-text-tertiary">
+                                Add <span className="font-mono text-text-secondary">jira_host</span>, <span className="font-mono text-text-secondary">jira_api_token</span> to <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="space-y-1">
+                            {jiraTickets.map(ticket => (
+                                <button
+                                    key={ticket.key}
+                                    onClick={() => {
+                                        if (ticket.url !== '#') window.electronAPI?.openExternal(ticket.url);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 glass-card hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
+                                >
+                                    <span className={`text-[10px] ${ticket.priority === 'Highest' ? 'text-red-400' :
+                                            ticket.priority === 'High' ? 'text-orange-400' :
+                                                ticket.priority === 'Medium' ? 'text-yellow-400' :
+                                                    'text-blue-400'
+                                        }`}>
+                                        {ticket.priority === 'Highest' ? '⬆️' : ticket.priority === 'High' ? '↑' : ticket.priority === 'Medium' ? '→' : '↓'}
+                                    </span>
+                                    <span className="text-[10px] text-accent/70 font-mono shrink-0">{ticket.key}</span>
+                                    <span className="text-[11px] text-text-primary flex-1 truncate">{ticket.summary}</span>
+                                    <span className="text-[9px] text-text-tertiary px-1.5 py-0.5 rounded bg-white/[0.04]">{ticket.status}</span>
+                                    <span className="text-[9px] text-text-tertiary">{ticket.updated}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 {/* Recent File Changes */}

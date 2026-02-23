@@ -5,7 +5,7 @@ import WorkspaceBar from './components/WorkspaceBar';
 import WorkspacePicker from './components/WorkspacePicker';
 import SkillsPanel from './components/SkillsPanel';
 import IntegrationsPanel from './components/IntegrationsPanel';
-import OutputsPanel from './components/OutputsPanel';
+
 import DocumentCanvas from './components/DocumentCanvas';
 import type { ChatReference } from './components/DocumentViewer';
 import ChatPanel from './components/ChatPanel';
@@ -178,10 +178,7 @@ export default function App() {
                                 onRefresh={refreshManifest}
                                 onSelectDoc={setSelectedDoc}
                                 folderTree={folderTree}
-                            />
-                            <OutputsPanel
-                                tenantId={workspace.tenant_id}
-                                onOpenFile={setSelectedDoc}
+                                engagementPath={workspace.engagement_path}
                             />
                             <IntegrationsPanel />
                         </div>

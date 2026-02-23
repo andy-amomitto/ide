@@ -13,6 +13,7 @@ interface Props {
     onRefresh: () => void;
     onSelectDoc: (doc: string) => void;
     folderTree?: FileTreeNode[];
+    engagementPath?: string;
 }
 
 // ─── File Tree Node ──────────────────────────────────────────────────────────
@@ -100,7 +101,7 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
 
 // ─── Skills Panel ────────────────────────────────────────────────────────────
 
-export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTree }: Props) {
+export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTree, engagementPath }: Props) {
     const [skills, setSkills] = useState<Skill[]>([]);
     const [showPicker, setShowPicker] = useState(false);
     const [search, setSearch] = useState('');
@@ -205,6 +206,23 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                     <div className="flex items-center gap-1">
                         <button
                             onClick={async () => {
+                                const name = window.prompt('New file name (e.g. notes.md):');
+                                if (!name || !name.trim()) return;
+                                const root = engagementPath || (folderTree?.[0]?.path ? folderTree[0].path.replace(/\/[^/]+$/, '') : '');
+                                if (!root) return;
+                                const fullPath = `${root}/${name.trim()}`;
+                                await window.electronAPI?.writeTextFile(fullPath, '');
+                                onRefresh();
+                                // Brief delay to let tree refresh, then open
+                                setTimeout(() => onSelectDoc(fullPath), 300);
+                            }}
+                            className="w-4 h-4 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors text-[11px] leading-none"
+                            title="New file"
+                        >
+                            📄
+                        </button>
+                        <button
+                            onClick={async () => {
                                 const files = await window.electronAPI?.openFileDialog();
                                 if (files && files.length > 0) {
                                     for (const f of files) { await api.addDoc(f); }
@@ -212,7 +230,7 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                                 }
                             }}
                             className="w-4 h-4 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors text-[14px] leading-none"
-                            title="Add file"
+                            title="Add existing file"
                         >
                             +
                         </button>

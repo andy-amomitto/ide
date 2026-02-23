@@ -51,6 +51,37 @@ export default function App() {
         }
     }, [workspace.engagement_path]);
 
+    // Listen for open-document events from chat file references
+    useEffect(() => {
+        const handler = (e: Event) => {
+            const filename = (e as CustomEvent).detail?.filename;
+            if (!filename || !workspace.engagement_path) return;
+
+            // Recursively find matching file in folder tree
+            const findPath = (nodes: any[], target: string): string | null => {
+                for (const node of nodes) {
+                    if (node.name === target && node.type === 'file') return node.path;
+                    if (node.children) {
+                        const found = findPath(node.children, target);
+                        if (found) return found;
+                    }
+                }
+                return null;
+            };
+
+            const fullPath = findPath(folderTree, filename);
+            if (fullPath) {
+                setSelectedDoc(fullPath);
+            } else {
+                // Fallback: construct path from engagement root
+                setSelectedDoc(`${workspace.engagement_path}/${filename}`);
+            }
+        };
+
+        window.addEventListener('open-document', handler);
+        return () => window.removeEventListener('open-document', handler);
+    }, [workspace.engagement_path, folderTree]);
+
     // Auto-generate CLIENT_CONTEXT.md on workspace change
     useEffect(() => {
         if (workspace.engagement_path && backendLive) {

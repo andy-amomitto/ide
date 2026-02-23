@@ -147,16 +147,23 @@ export async function fetchJiraTickets(engagementPath: string): Promise<{
     const baseUrl = jira.url.replace(/\/$/, '');
 
     try {
-        // Jira Cloud REST API v3: search for open issues
+        // Jira Cloud REST API v3: POST /rest/api/3/search/jql (CHANGE-20 migration)
         const jql = projectKey
             ? `project = "${projectKey}" AND statusCategory != Done ORDER BY priority DESC, updated DESC`
             : `statusCategory != Done ORDER BY priority DESC, updated DESC`;
 
-        const res = await fetch(`${baseUrl}/rest/api/3/search?jql=${encodeURIComponent(jql)}&maxResults=20&fields=summary,status,priority,assignee,updated`, {
+        const res = await fetch(`${baseUrl}/rest/api/3/search/jql`, {
+            method: 'POST',
             headers: {
                 'Authorization': `Basic ${Buffer.from(`${jira.email}:${jira.api_token}`).toString('base64')}`,
                 'Accept': 'application/json',
+                'Content-Type': 'application/json',
             },
+            body: JSON.stringify({
+                jql,
+                maxResults: 20,
+                fields: ['summary', 'status', 'priority', 'assignee', 'updated'],
+            }),
         });
 
         if (!res.ok) {

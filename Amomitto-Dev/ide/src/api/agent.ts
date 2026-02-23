@@ -290,19 +290,36 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
             body.thinking = { type: 'enabled', budget_tokens: 10000 };
         }
 
-        const response = await fetch(ANTHROPIC_API, {
-            method: 'POST',
-            headers: {
-                'x-api-key': apiKey,
-                'anthropic-version': '2023-06-01',
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(body),
-        });
+        // Call Anthropic with retry for overload errors
+        let response: Response | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            response = await fetch(ANTHROPIC_API, {
+                method: 'POST',
+                headers: {
+                    'x-api-key': apiKey,
+                    'anthropic-version': '2023-06-01',
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(body),
+            });
 
-        if (!response.ok) {
+            if (response.ok) break;
+
+            // Retry on 429 (rate limit) or 529 (overloaded)
+            if ((response.status === 429 || response.status === 529) && attempt < 2) {
+                const delay = Math.pow(2, attempt + 1) * 1000; // 2s, 4s
+                yield { type: 'status', message: `API overloaded, retrying in ${delay / 1000}s...` };
+                await new Promise(r => setTimeout(r, delay));
+                continue;
+            }
+
             const errorText = await response.text();
             yield { type: 'error', message: `API error (${response.status}): ${errorText}` };
+            return;
+        }
+
+        if (!response) {
+            yield { type: 'error', message: 'No response from API after retries' };
             return;
         }
 

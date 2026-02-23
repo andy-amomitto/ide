@@ -339,21 +339,21 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             </div>
 
             {/* Messages */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-3 py-3 space-y-3">
+            <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 px-3 py-2 space-y-2">
                 {messages.length === 0 && (
-                    <div className="flex flex-col items-center justify-center h-full gap-3 opacity-40">
-                        <span className="text-[13px] text-text-tertiary text-center leading-relaxed">
+                    <div className="flex flex-col items-center justify-center h-full gap-2 opacity-40">
+                        <span className="text-[11px] text-text-tertiary text-center leading-relaxed">
                             Ask about GRC, compliance, or audit.<br />
-                            <span className="text-[11px]">Load skills first for grounded responses.</span>
+                            <span className="text-[10px]">Use @ to mention files for grounded responses.</span>
                         </span>
                     </div>
                 )}
                 {messages.map(msg => (
                     <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                        <div className={`max-w-[90%] ${msg.role === 'user' ? 'bg-accent/20 border border-accent/30 rounded-2xl rounded-br-md px-4 py-2.5' : 'glass-card px-4 py-3'}`}>
+                        <div className={`max-w-[92%] ${msg.role === 'user' ? 'bg-accent/15 border border-accent/20 px-3 py-2' : 'px-3 py-2'}`}>
                             {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} />}
                             {msg.role === 'assistant' ? (
-                                <div className="prose-glass text-[13px]">
+                                <div className="prose-glass text-[11px]">
                                     {parseFileBlocks(msg.content).map((block, i) =>
                                         block.type === 'text' ? (
                                             <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
@@ -363,12 +363,12 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                                     )}
                                 </div>
                             ) : (
-                                <p className="text-[13px] text-white">{msg.content}</p>
+                                <p className="text-[11px] text-white">{msg.content}</p>
                             )}
                             {msg.sources && msg.sources.length > 0 && <SourcesAccordion sources={msg.sources} />}
                             {msg.context && (
-                                <div className="mt-2 pt-2 border-t border-white/[0.06]">
-                                    <p className="text-[10px] text-text-tertiary">
+                                <div className="mt-1.5 pt-1.5 border-t border-white/[0.06]">
+                                    <p className="text-[9px] text-text-tertiary font-mono">
                                         {msg.context.skills_used.length > 0 ? msg.context.skills_used.join(', ') : 'no skills'}
                                         {' · '}{msg.context.total_context_tokens.toLocaleString()} tokens
                                         {' · '}{msg.context.chunks_retrieved} chunks
@@ -381,14 +381,10 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 ))}
                 {sending && (
                     <div className="flex justify-start">
-                        <div className="glass-card px-4 py-3">
+                        <div className="px-3 py-2">
                             <div className="flex items-center gap-2">
-                                <div className="flex gap-1">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '0ms' }} />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '150ms' }} />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '300ms' }} />
-                                </div>
-                                <span className="text-[11px] text-text-tertiary">{thinkingEnabled ? 'Thinking...' : 'Generating...'}</span>
+                                <span className="w-1 h-1 rounded-full bg-accent/60 animate-pulse" />
+                                <span className="text-[10px] text-text-tertiary">{thinkingEnabled ? 'Thinking...' : 'Generating...'}</span>
                             </div>
                         </div>
                     </div>
@@ -437,10 +433,10 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                             if (e.key === 'Enter' && mentionSearch === null) sendMessage();
                             if (e.key === 'Escape') setMentionSearch(null);
                         }}
-                        placeholder="Ask about GRC, compliance, audit... (@ to mention a file)"
-                        className="glass-input flex-1 px-4 py-2.5 text-[13px]" disabled={sending} />
+                        placeholder="Ask about GRC, compliance, audit... (@ to mention)"
+                        className="glass-input flex-1 px-3 py-2 text-[11px]" disabled={sending} />
                     <button onClick={sendMessage} disabled={sending || !input.trim()}
-                        className="glass-button px-4 py-2.5 text-[13px] disabled:opacity-30 shrink-0">↑</button>
+                        className="glass-button px-3 py-2 text-[11px] disabled:opacity-30 shrink-0">↑</button>
 
                     {/* @ Mention autocomplete dropdown */}
                     {mentionSearch !== null && (
@@ -482,30 +478,32 @@ function ThinkingBlock({ thinking, latencyMs }: { thinking: string; latencyMs?: 
     const [open, setOpen] = useState(false);
     const duration = latencyMs ? `${(latencyMs / 1000).toFixed(1)}s` : '';
 
+    // Parse thinking into steps for Cursor-style display
+    const steps = useMemo(() => {
+        const lines = thinking.split('\n').filter(l => l.trim());
+        return lines.slice(0, 6); // Show up to 6 thinking steps
+    }, [thinking]);
+
     return (
-        <div className="mb-3 border-b border-white/[0.06] pb-3">
+        <div className="mb-2 pb-2 border-b border-white/[0.04]">
             <button
                 onClick={() => setOpen(!open)}
-                className="flex items-center gap-2 text-[10px] text-text-secondary hover:text-text-primary transition-colors w-full"
+                className="flex items-center gap-1.5 text-[9px] text-text-tertiary hover:text-text-secondary transition-colors w-full"
             >
-                <span className={`transition-transform duration-200 ${open ? 'rotate-90' : ''}`}>▸</span>
-                <span className="font-medium">🧠 Thinking</span>
-                {duration && (
-                    <span className="text-text-tertiary font-mono ml-auto">
-                        {duration}
-                    </span>
-                )}
+                <span className={`transition-transform duration-200 text-[8px] ${open ? 'rotate-90' : ''}`}>▸</span>
+                <span>Thought for {duration || '...'}</span>
             </button>
             {open && (
-                <div
-                    className="mt-2 px-3 py-2.5 rounded-lg text-[11px] text-text-secondary leading-relaxed overflow-y-auto max-h-48"
-                    style={{
-                        background: 'rgba(255, 255, 255, 0.02)',
-                        fontFamily: "'SF Mono', Menlo, monospace",
-                        fontStyle: 'italic',
-                    }}
-                >
-                    {thinking}
+                <div className="mt-1.5 space-y-0.5">
+                    {steps.map((step, i) => (
+                        <div key={i} className="flex items-start gap-1.5 text-[10px] text-text-tertiary leading-snug">
+                            <span className="text-text-tertiary/40 shrink-0 mt-0.5">│</span>
+                            <span className="break-words">{step}</span>
+                        </div>
+                    ))}
+                    {thinking.split('\n').filter(l => l.trim()).length > 6 && (
+                        <div className="text-[9px] text-text-tertiary/40 pl-4">...{thinking.split('\n').filter(l => l.trim()).length - 6} more lines</div>
+                    )}
                 </div>
             )}
         </div>

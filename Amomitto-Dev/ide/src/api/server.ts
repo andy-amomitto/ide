@@ -24,6 +24,7 @@ import { getProviderStatus } from '../router/model-router.js';
 import { ensureConversationTable, saveMessage, getHistory, clearHistory } from '../db/conversations.js';
 import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js';
 import { saveFile } from './files.js';
+import { generateContext } from './workspace.js';
 
 const app = Fastify({ logger: true });
 
@@ -341,6 +342,21 @@ app.post('/files/save', async (request) => {
     }
 
     return saveFile({ tenant_id, filename, content, subfolder, engagement_path });
+});
+
+// ─── Workspace ─────────────────────────────────────────────────────────────────
+
+app.post('/workspace/generate-context', async (request) => {
+    const { tenant_id, engagement_path } = request.body as {
+        tenant_id: string;
+        engagement_path: string;
+    };
+
+    if (!tenant_id || !engagement_path) {
+        return { status: 'error', path: '', files_scanned: 0, stale: false, error: 'tenant_id and engagement_path are required' };
+    }
+
+    return generateContext({ tenant_id, engagement_path });
 });
 
 // ─── Start ──────────────────────────────────────────────────────────────────

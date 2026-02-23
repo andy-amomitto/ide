@@ -168,4 +168,22 @@ export const api = {
         });
         return res.json();
     },
+
+    async generateContext(tenantId: string, engagementPath: string): Promise<{
+        status: 'generated' | 'exists' | 'error';
+        path: string;
+        files_scanned: number;
+        stale: boolean;
+        error?: string;
+    }> {
+        const res = await fetch(`${API_BASE}/workspace/generate-context`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                tenant_id: tenantId,
+                engagement_path: engagementPath,
+            }),
+        });
+        return res.json();
+    },
 };

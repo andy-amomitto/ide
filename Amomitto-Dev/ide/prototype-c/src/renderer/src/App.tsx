@@ -35,6 +35,7 @@ export default function App() {
     const [pendingMessage, setPendingMessage] = useState<string | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [folderTree, setFolderTree] = useState<any[]>([]);
+    const [contextBanner, setContextBanner] = useState<string | null>(null);
 
     // Scan engagement folder on mount and workspace change
     useEffect(() => {
@@ -44,6 +45,26 @@ export default function App() {
                 .catch(() => setFolderTree([]));
         }
     }, [workspace.engagement_path]);
+
+    // Auto-generate CLIENT_CONTEXT.md on workspace change
+    useEffect(() => {
+        if (workspace.engagement_path && backendLive) {
+            api.generateContext(workspace.tenant_id, workspace.engagement_path)
+                .then(result => {
+                    if (result.status === 'generated') {
+                        setContextBanner(`CLIENT_CONTEXT.md generated from ${result.files_scanned} files — review and edit as needed.`);
+                        // Pin to context
+                        api.addDoc(result.path).then(() => refreshManifest()).catch(() => { });
+                        // Auto-dismiss banner after 10s
+                        setTimeout(() => setContextBanner(null), 10000);
+                    } else if (result.status === 'exists') {
+                        // Pin existing context
+                        api.addDoc(result.path).then(() => refreshManifest()).catch(() => { });
+                    }
+                })
+                .catch(() => { });
+        }
+    }, [workspace.engagement_path, workspace.tenant_id, backendLive]);
 
     // Independent health check — does NOT depend on manifest
     const checkHealth = useCallback(async () => {
@@ -86,7 +107,7 @@ export default function App() {
                 return;
             }
 
-            // Update workspace
+            // Update workspace — this triggers folder scan + context generation useEffects
             setWorkspace({
                 tenant_id: info.tenant_id,
                 client_name: info.client_name,
@@ -107,32 +128,12 @@ export default function App() {
                 last_opened: new Date().toISOString(),
             });
 
-            // Pin CLIENT_CONTEXT.md to context if it exists
-            if (info.has_client_context) {
-                try {
-                    const contextPath = `${folderPath}/CLIENT_CONTEXT.md`;
-                    await api.addDoc(contextPath);
-                    refreshManifest();
-                } catch {
-                    // Context pinning failure is non-blocking
-                }
-            }
-
-            // Clear context from previous workspace and refresh
+            // Clear previous workspace context
             try {
                 await api.clearContext();
                 refreshManifest();
-            } catch {
-                // Non-blocking
-            }
+            } catch { /* Non-blocking */ }
 
-            // Re-pin client context after clearing
-            if (info.has_client_context) {
-                try {
-                    await api.addDoc(`${folderPath}/CLIENT_CONTEXT.md`);
-                    refreshManifest();
-                } catch { /* non-blocking */ }
-            }
         } catch (err) {
             console.error('Workspace switch failed:', err);
         }
@@ -149,6 +150,20 @@ export default function App() {
                 onNotebookLM={() => window.electronAPI?.openExternal('https://notebooklm.google.com')}
                 onOpenWorkspacePicker={() => setPickerOpen(true)}
             />
+
+            {/* Context generation banner */}
+            {contextBanner && (
+                <div className="mx-2 px-4 py-2 rounded-lg bg-accent/15 border border-accent/20 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-2">
+                        <span className="text-[13px]">📋</span>
+                        <span className="text-[12px] text-accent">{contextBanner}</span>
+                    </div>
+                    <button
+                        onClick={() => setContextBanner(null)}
+                        className="text-[11px] text-accent/60 hover:text-accent transition-colors"
+                    >✕</button>
+                </div>
+            )}
 
             {/* Main Content Area — Analyst view */}
             <div className="flex-1 p-2 pt-0 overflow-hidden">

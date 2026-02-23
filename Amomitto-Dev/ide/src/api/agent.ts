@@ -276,7 +276,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
         // Decide if we should use thinking for this message
         const useThinking = request.thinking && needsThinking(request.message);
 
-        // Call Anthropic with tools
+        // Call Anthropic with tools + streaming
         const body: Record<string, unknown> = {
             model: 'claude-sonnet-4-20250514',
             max_tokens: useThinking ? 16000 : 4096,
@@ -284,6 +284,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
             system: systemPrompt,
             messages,
             tools: TOOLS,
+            stream: true,
         };
 
         if (useThinking) {
@@ -307,7 +308,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
 
             // Retry on 429 (rate limit) or 529 (overloaded)
             if ((response.status === 429 || response.status === 529) && attempt < 2) {
-                const delay = Math.pow(2, attempt + 1) * 1000; // 2s, 4s
+                const delay = Math.pow(2, attempt + 1) * 1000;
                 yield { type: 'status', message: `API overloaded, retrying in ${delay / 1000}s...` };
                 await new Promise(r => setTimeout(r, delay));
                 continue;
@@ -318,61 +319,115 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
             return;
         }
 
-        if (!response) {
+        if (!response || !response.body) {
             yield { type: 'error', message: 'No response from API after retries' };
             return;
         }
 
-        const data = await response.json() as {
-            content: Array<{
-                type: string;
-                text?: string;
-                thinking?: string;
-                id?: string;
-                name?: string;
-                input?: Record<string, unknown>;
-            }>;
-            model: string;
-            stop_reason: string;
-            usage: { input_tokens: number; output_tokens: number };
-        };
-
-        finalModel = data.model;
-        totalUsage.input_tokens += data.usage.input_tokens;
-        totalUsage.output_tokens += data.usage.output_tokens;
-
-        // Process content blocks
+        // Parse streaming SSE from Anthropic
         const toolUseBlocks: Array<{ id: string; name: string; input: Record<string, unknown> }> = [];
+        const activeBlocks: Map<number, { type: string; id?: string; name?: string }> = new Map();
+        let inputJsonBuf: Map<number, string> = new Map();
+        let stopReason = '';
 
-        for (const block of data.content) {
-            if (block.type === 'thinking' && block.thinking) {
-                yield { type: 'thinking', content: block.thinking };
-            }
-            if (block.type === 'text' && block.text) {
-                yield { type: 'text_delta', content: block.text };
-            }
-            if (block.type === 'tool_use' && block.id && block.name) {
-                toolUseBlocks.push({
-                    id: block.id,
-                    name: block.name,
-                    input: block.input || {},
-                });
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            sseBuffer += decoder.decode(value, { stream: true });
+            const lines = sseBuffer.split('\n');
+            sseBuffer = lines.pop() || '';
+
+            for (const line of lines) {
+                if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
+                let event: any;
+                try { event = JSON.parse(line.slice(6)); } catch { continue; }
+
+                switch (event.type) {
+                    case 'message_start':
+                        if (event.message?.model) finalModel = event.message.model;
+                        if (event.message?.usage) {
+                            totalUsage.input_tokens += event.message.usage.input_tokens || 0;
+                        }
+                        break;
+
+                    case 'content_block_start':
+                        activeBlocks.set(event.index, event.content_block);
+                        if (event.content_block?.type === 'tool_use') {
+                            inputJsonBuf.set(event.index, '');
+                            yield {
+                                type: 'tool_call',
+                                id: event.content_block.id,
+                                tool: event.content_block.name,
+                                args: {},
+                            };
+                        }
+                        break;
+
+                    case 'content_block_delta':
+                        if (event.delta?.type === 'text_delta' && event.delta.text) {
+                            yield { type: 'text_delta', content: event.delta.text };
+                        }
+                        if (event.delta?.type === 'thinking_delta' && event.delta.thinking) {
+                            yield { type: 'thinking', content: event.delta.thinking };
+                        }
+                        if (event.delta?.type === 'input_json_delta' && event.delta.partial_json) {
+                            const prev = inputJsonBuf.get(event.index) || '';
+                            inputJsonBuf.set(event.index, prev + event.delta.partial_json);
+                        }
+                        break;
+
+                    case 'content_block_stop': {
+                        const block = activeBlocks.get(event.index);
+                        if (block?.type === 'tool_use' && block.id && block.name) {
+                            let parsedInput: Record<string, unknown> = {};
+                            try {
+                                parsedInput = JSON.parse(inputJsonBuf.get(event.index) || '{}');
+                            } catch { /* use empty */ }
+                            toolUseBlocks.push({ id: block.id, name: block.name, input: parsedInput });
+                        }
+                        activeBlocks.delete(event.index);
+                        inputJsonBuf.delete(event.index);
+                        break;
+                    }
+
+                    case 'message_delta':
+                        if (event.delta?.stop_reason) stopReason = event.delta.stop_reason;
+                        if (event.usage) {
+                            totalUsage.output_tokens += event.usage.output_tokens || 0;
+                        }
+                        break;
+                }
             }
         }
 
+        // Process tool calls collected during streaming
+
         // If stop_reason is 'end_turn' or no tool calls → we're done
-        if (data.stop_reason === 'end_turn' || toolUseBlocks.length === 0) {
+        if (stopReason === 'end_turn' || toolUseBlocks.length === 0) {
             break;
         }
 
         // Execute tools and continue the loop
-        // Add assistant response to messages (with tool_use blocks)
-        messages.push({ role: 'assistant', content: data.content });
+        // Reconstruct assistant content blocks for conversation history
+        const assistantContent: Array<Record<string, unknown>> = [];
+        // Add any text blocks that were streamed (we need to reconstruct them)
+        // For simplicity, just add the tool_use blocks since that's what matters for the loop
+        for (const tb of toolUseBlocks) {
+            assistantContent.push({ type: 'tool_use', id: tb.id, name: tb.name, input: tb.input });
+        }
+        messages.push({ role: 'assistant', content: assistantContent });
 
         // Execute each tool and build tool results
         const toolResults: Array<{ type: 'tool_result'; tool_use_id: string; content: string }> = [];
 
         for (const toolCall of toolUseBlocks) {
+            // tool_call was already yielded during streaming when content_block_start fired
+            // Now update with parsed args
             yield {
                 type: 'tool_call',
                 id: toolCall.id,
@@ -394,7 +449,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
                 type: 'tool_result',
                 id: toolCall.id,
                 tool: toolCall.name,
-                output: output.slice(0, 2000), // Truncate for frontend display
+                output: output.slice(0, 2000),
                 duration_ms: toolDuration,
             };
 

@@ -291,6 +291,16 @@ app.whenReady().then(async () => {
     return null
   })
 
+  ipcMain.handle('writeTextFile', (_e, filePath: string, content: string) => {
+    try {
+      const { writeFileSync } = require('fs')
+      writeFileSync(filePath, content, 'utf-8')
+      return true
+    } catch {
+      return false
+    }
+  })
+
   ipcMain.handle('scanEngagementFolder', (_e, folderPath: string) => {
     if (!existsSync(folderPath)) return []
     return scanFolder(folderPath)

@@ -15,7 +15,8 @@
  *   grc_platform:
  *     tool: "vanta"
  *     org: "company"
- *     api_token: "vntapi_..."
+ *     client_id: "vci_..."      # Vanta OAuth client ID
+ *     client_secret: "vcs_..."  # Vanta OAuth client secret
  */
 
 import { readFile } from 'node:fs/promises';
@@ -34,7 +35,8 @@ interface ClientSources {
     grc_platform?: {
         tool?: string;
         org?: string;
-        api_token?: string;
+        client_id?: string;
+        client_secret?: string;
     };
 }
 
@@ -73,6 +75,45 @@ async function readClientSources(engagementPath: string): Promise<ClientSources 
     }
 }
 
+// ─── Vanta OAuth ─────────────────────────────────────────────────────────────
+
+// Cache OAuth tokens per client_id to avoid re-auth on every request
+const vantaTokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+async function getVantaAccessToken(clientId: string, clientSecret: string): Promise<string> {
+    const cached = vantaTokenCache.get(clientId);
+    if (cached && cached.expiresAt > Date.now() + 60_000) {
+        return cached.token; // Return cached if >1min remaining
+    }
+
+    const res = await fetch('https://api.vanta.com/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+            grant_type: 'client_credentials',
+            client_id: clientId,
+            client_secret: clientSecret,
+            scope: 'vanta-api.all:read',
+        }),
+    });
+
+    if (!res.ok) {
+        const body = await res.text();
+        throw new Error(`Vanta OAuth ${res.status}: ${body.slice(0, 200)}`);
+    }
+
+    const data = await res.json() as any;
+    const token = data.access_token;
+    const expiresIn = data.expires_in || 3600;
+
+    vantaTokenCache.set(clientId, {
+        token,
+        expiresAt: Date.now() + (expiresIn * 1000),
+    });
+
+    return token;
+}
+
 // ─── Vanta ───────────────────────────────────────────────────────────────────
 
 export async function fetchVantaTests(engagementPath: string): Promise<{
@@ -81,18 +122,19 @@ export async function fetchVantaTests(engagementPath: string): Promise<{
     error?: string;
 }> {
     const sources = await readClientSources(engagementPath);
-    const token = sources?.grc_platform?.api_token;
-    const tool = sources?.grc_platform?.tool;
+    const grc = sources?.grc_platform;
 
-    if (!token || tool !== 'vanta') {
+    if (!grc?.client_id || !grc?.client_secret || grc?.tool !== 'vanta') {
         return { tests: [], configured: false };
     }
 
     try {
+        const accessToken = await getVantaAccessToken(grc.client_id, grc.client_secret);
+
         // Vanta API: GET /v1/tests with statusFilter=NEEDS_ATTENTION
         const res = await fetch('https://api.vanta.com/v1/tests?statusFilter=NEEDS_ATTENTION&pageSize=50', {
             headers: {
-                'Authorization': `Bearer ${token}`,
+                'Authorization': `Bearer ${accessToken}`,
                 'Accept': 'application/json',
             },
         });

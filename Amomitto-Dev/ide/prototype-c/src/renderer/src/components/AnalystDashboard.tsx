@@ -206,7 +206,7 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                                     ? <span className="text-orange-400">{vantaState.error}</span>
                                     : vantaState.configured
                                         ? 'All tests passing'
-                                        : <>Add <span className="font-mono text-text-secondary">api_token</span> to <span className="font-mono text-text-secondary">grc_platform</span> in <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span></>
+                                        : <>Add <span className="font-mono text-text-secondary">client_id</span> + <span className="font-mono text-text-secondary">client_secret</span> to <span className="font-mono text-text-secondary">grc_platform</span> in <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span></>
                                 }
                             </div>
                         </div>

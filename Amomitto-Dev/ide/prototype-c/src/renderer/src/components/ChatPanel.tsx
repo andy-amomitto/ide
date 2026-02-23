@@ -17,6 +17,7 @@ interface ChatMessage {
     model?: string;
     latencyMs?: number;
     timestamp: Date;
+    streaming?: boolean;
 }
 
 interface Props {
@@ -79,6 +80,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     const [activeRef, setActiveRef] = useState<ChatReference | null>(null);
     const [mentionSearch, setMentionSearch] = useState<string | null>(null);
     const [mentionedFiles, setMentionedFiles] = useState<Array<{ path: string; filename: string }>>([]);
+    const [statusStep, setStatusStep] = useState<string | null>(null);
 
     // Flatten folder tree to file list for @ autocomplete
     const flatFiles = useMemo(() => {
@@ -271,8 +273,14 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         setActiveRef(null);
         setMentionedFiles([]);
         setSending(true);
+        setStatusStep('Preparing context...');
 
         try {
+            if (attachedFiles.length > 0) {
+                setStatusStep(`Reading ${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''}...`);
+                await new Promise(r => setTimeout(r, 300));
+            }
+            setStatusStep(thinkingEnabled ? 'Thinking...' : 'Generating response...');
             const response = await api.chat(fullMessage, tenantId, thinkingEnabled, conversationId, attachedFiles.length > 0 ? attachedFiles : undefined);
             if (response.conversation_id) setConversationId(response.conversation_id);
 
@@ -286,6 +294,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 model: response.model,
                 latencyMs: response.latencyMs,
                 timestamp: new Date(),
+                streaming: true,
             };
 
             setMessages(prev => [...prev, assistantMsg]);
@@ -301,6 +310,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             setMessages(prev => [...prev, errorMsg]);
         } finally {
             setSending(false);
+            setStatusStep(null);
             inputRef.current?.focus();
         }
     };
@@ -353,15 +363,8 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                         <div className={`max-w-[92%] ${msg.role === 'user' ? 'bg-accent/15 border border-accent/20 px-3 py-2' : 'px-3 py-2'}`}>
                             {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} />}
                             {msg.role === 'assistant' ? (
-                                <div className="prose-glass text-[11px]">
-                                    {parseFileBlocks(msg.content).map((block, i) =>
-                                        block.type === 'text' ? (
-                                            <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
-                                        ) : (
-                                            <SaveCard key={i} filename={block.filename} content={block.content} tenantId={tenantId} engagementPath={engagementPath || ''} />
-                                        )
-                                    )}
-                                </div>
+                                <StreamingMessage msg={msg} tenantId={tenantId} engagementPath={engagementPath || ''}
+                                    onStreamDone={() => setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, streaming: false } : m))} />
                             ) : (
                                 <p className="text-[11px] text-white">{msg.content}</p>
                             )}
@@ -384,7 +387,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                         <div className="px-3 py-2">
                             <div className="flex items-center gap-2">
                                 <span className="w-1 h-1 rounded-full bg-accent/60 animate-pulse" />
-                                <span className="text-[10px] text-text-tertiary">{thinkingEnabled ? 'Thinking...' : 'Generating...'}</span>
+                                <span className="text-[10px] text-text-tertiary">{statusStep || 'Processing...'}</span>
                             </div>
                         </div>
                     </div>
@@ -512,34 +515,97 @@ function ThinkingBlock({ thinking, latencyMs }: { thinking: string; latencyMs?: 
 
 // ─── Sources Accordion ───────────────────────────────────────────────────────
 
+// ─── Streaming Message with Typewriter + File Refs ──────────────────────────
+
+function StreamingMessage({ msg, tenantId, engagementPath, onStreamDone }: {
+    msg: ChatMessage; tenantId: string; engagementPath: string; onStreamDone: () => void;
+}) {
+    const [visibleChars, setVisibleChars] = useState(msg.streaming ? 0 : msg.content.length);
+    const content = msg.content;
+
+    useEffect(() => {
+        if (!msg.streaming || visibleChars >= content.length) {
+            if (msg.streaming) onStreamDone();
+            return;
+        }
+        // Reveal ~40 chars per frame (fast typewriter)
+        const timer = setTimeout(() => {
+            setVisibleChars(prev => Math.min(prev + 40, content.length));
+        }, 16);
+        return () => clearTimeout(timer);
+    }, [visibleChars, content.length, msg.streaming, onStreamDone]);
+
+    const displayContent = content.slice(0, visibleChars);
+    const isStreaming = visibleChars < content.length;
+
+    // Custom renderer for clickable file references
+    const markdownComponents = useMemo(() => ({
+        code: ({ children, className }: any) => {
+            const text = String(children).trim();
+            // Check if it looks like a filename
+            const isFile = /\.(md|yaml|yml|py|tsx?|jsx?|json|csv|sh|txt|xlsx?|docx?|pdf)$/i.test(text);
+            if (isFile && !className) {
+                return (
+                    <span
+                        className="px-1 py-0.5 text-accent cursor-pointer hover:underline"
+                        style={{ background: 'rgba(74, 158, 255, 0.12)', fontFamily: "'SF Mono', Menlo, monospace" }}
+                        onClick={() => {
+                            // Dispatch event to open file in document canvas
+                            window.dispatchEvent(new CustomEvent('open-document', { detail: { filename: text } }));
+                        }}
+                        title={`Open ${text}`}
+                    >
+                        {text}
+                    </span>
+                );
+            }
+            return <code className={className}>{children}</code>;
+        },
+    }), []);
+
+    return (
+        <div className="prose-glass text-[11px]">
+            {parseFileBlocks(displayContent).map((block, i) =>
+                block.type === 'text' ? (
+                    <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                        {block.text}
+                    </ReactMarkdown>
+                ) : (
+                    <SaveCard key={i} filename={block.filename} content={block.content} tenantId={tenantId} engagementPath={engagementPath} />
+                )
+            )}
+            {isStreaming && <span className="inline-block w-1.5 h-3 bg-accent/60 animate-pulse ml-0.5 align-middle" />}
+        </div>
+    );
+}
+
+// ─── Sources Accordion ───────────────────────────────────────────────────────
+
 function SourcesAccordion({ sources }: { sources: ChatResponse['sources'] }) {
     const [open, setOpen] = useState(false);
 
     return (
-        <div className="mt-2 pt-2 border-t border-white/[0.06]">
+        <div className="mt-1.5 pt-1.5 border-t border-white/[0.06]">
             <button
                 onClick={() => setOpen(!open)}
-                className="flex items-center gap-1.5 text-[10px] text-text-secondary hover:text-white transition-colors"
+                className="flex items-center gap-1.5 text-[9px] text-text-tertiary hover:text-text-secondary transition-colors"
             >
-                <span className={`transition-transform ${open ? 'rotate-90' : ''}`}>▸</span>
+                <span className={`transition-transform text-[8px] ${open ? 'rotate-90' : ''}`}>▸</span>
                 Sources ({sources.length})
             </button>
             {open && (
-                <div className="mt-2 space-y-1.5">
+                <div className="mt-1.5 space-y-1">
                     {sources.map((src, i) => (
-                        <div key={i} className="bg-white/[0.03] rounded-lg px-3 py-2">
-                            <div className="flex items-center gap-2">
-                                <span className="text-[11px] text-white font-medium truncate">
+                        <div key={i} className="bg-white/[0.03] px-2 py-1.5">
+                            <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-white font-medium truncate">
                                     {src.document}
                                 </span>
-                                <span className="pill-badge pill-badge-blue text-[9px]">
-                                    {src.framework}
-                                </span>
-                                <span className="text-[10px] text-text-tertiary ml-auto font-mono">
+                                <span className="text-[8px] text-text-tertiary font-mono ml-auto">
                                     {src.score}
                                 </span>
                             </div>
-                            <p className="text-[10px] text-text-tertiary mt-1 line-clamp-2 italic">
+                            <p className="text-[9px] text-text-tertiary mt-0.5 line-clamp-2 italic">
                                 "{src.excerpt}"
                             </p>
                         </div>

@@ -28,7 +28,8 @@
         "mammoth": "^1.8.0",
         "pdf-parse": "^1.1.1",
         "pg": "^8.13.1",
-        "tiktoken": "^1.0.18"
+        "tiktoken": "^1.0.18",
+        "yaml": "^2.8.2"
     },
     "devDependencies": {
         "@types/js-yaml": "^4.0.9",

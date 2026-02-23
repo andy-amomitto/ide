@@ -56,7 +56,9 @@ interface Props {
 
 export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, onSelectDoc, clientName, framework, engagementPath }: Props) {
     const [vantaTests, setVantaTests] = useState<VantaTest[]>([]);
+    const [vantaState, setVantaState] = useState<{ configured: boolean; error?: string }>({ configured: false });
     const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>([]);
+    const [jiraState, setJiraState] = useState<{ configured: boolean; error?: string }>({ configured: false });
     const [recentFiles, setRecentFiles] = useState<RecentFile[]>([]);
     const [expandedTest, setExpandedTest] = useState<string | null>(null);
     const [skills, setSkills] = useState<{ id: string; name: string; description: string }[]>([]);
@@ -66,19 +68,25 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
         api.getSkills().then(res => setSkills(res.skills)).catch(() => { });
     }, []);
 
-    // Try loading real integrations (falls back to stubs)
+    // Load real integrations from CLIENT_SOURCES.yaml via backend proxy
     useEffect(() => {
         if (!engagementPath) return;
-        // Try Vanta
+        // Vanta
         fetch(`http://localhost:3000/integrations/vanta/tests?engagement_path=${encodeURIComponent(engagementPath)}`)
-            .then(r => r.ok ? r.json() : null)
-            .then(data => { if (data?.tests) setVantaTests(data.tests); })
-            .catch(() => { /* keep stubs */ });
-        // Try Jira
+            .then(r => r.json())
+            .then(data => {
+                setVantaState({ configured: data.configured, error: data.error });
+                if (data.tests) setVantaTests(data.tests);
+            })
+            .catch(() => { });
+        // Jira
         fetch(`http://localhost:3000/integrations/jira/tickets?engagement_path=${encodeURIComponent(engagementPath)}`)
-            .then(r => r.ok ? r.json() : null)
-            .then(data => { if (data?.tickets) setJiraTickets(data.tickets); })
-            .catch(() => { /* keep stubs */ });
+            .then(r => r.json())
+            .then(data => {
+                setJiraState({ configured: data.configured, error: data.error });
+                if (data.tickets) setJiraTickets(data.tickets);
+            })
+            .catch(() => { });
     }, [engagementPath]);
 
     // Scan recent files from engagement folder
@@ -192,9 +200,14 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                     </div>
                     {vantaTests.length === 0 ? (
                         <div className="glass-card px-4 py-4 text-center">
-                            <div className="text-[20px] mb-1 opacity-40">🔗</div>
+                            <div className="text-[20px] mb-1 opacity-40">{vantaState.configured ? (vantaState.error ? '⚠️' : '✅') : '🔗'}</div>
                             <div className="text-[11px] text-text-tertiary">
-                                Add <span className="font-mono text-text-secondary">vanta_api_key</span> to <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span>
+                                {vantaState.error
+                                    ? <span className="text-orange-400">{vantaState.error}</span>
+                                    : vantaState.configured
+                                        ? 'All tests passing'
+                                        : <>Add <span className="font-mono text-text-secondary">api_token</span> to <span className="font-mono text-text-secondary">grc_platform</span> in <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span></>
+                                }
                             </div>
                         </div>
                     ) : (
@@ -208,9 +221,9 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                                         <span className={`text-[8px] transition-transform duration-150 ${expandedTest === test.id ? 'rotate-90' : ''}`}>▸</span>
                                         <span className="text-[11px] text-text-primary flex-1 truncate">{test.title}</span>
                                         <span className={`text-[9px] px-1.5 py-0.5 rounded border ${test.severity === 'critical' ? 'bg-red-500/20 text-red-400 border-red-500/30' :
-                                                test.severity === 'high' ? 'bg-orange-500/15 text-orange-400 border-orange-500/25' :
-                                                    test.severity === 'medium' ? 'bg-yellow-500/15 text-yellow-400 border-yellow-500/25' :
-                                                        'bg-blue-500/15 text-blue-400 border-blue-500/25'
+                                            test.severity === 'high' ? 'bg-orange-500/15 text-orange-400 border-orange-500/25' :
+                                                test.severity === 'medium' ? 'bg-yellow-500/15 text-yellow-400 border-yellow-500/25' :
+                                                    'bg-blue-500/15 text-blue-400 border-blue-500/25'
                                             }`}>
                                             {test.severity}
                                         </span>
@@ -243,9 +256,14 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                     </div>
                     {jiraTickets.length === 0 ? (
                         <div className="glass-card px-4 py-4 text-center">
-                            <div className="text-[20px] mb-1 opacity-40">🔗</div>
+                            <div className="text-[20px] mb-1 opacity-40">{jiraState.configured ? (jiraState.error ? '⚠️' : '✅') : '🔗'}</div>
                             <div className="text-[11px] text-text-tertiary">
-                                Add <span className="font-mono text-text-secondary">jira_host</span>, <span className="font-mono text-text-secondary">jira_api_token</span> to <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span>
+                                {jiraState.error
+                                    ? <span className="text-orange-400">{jiraState.error}</span>
+                                    : jiraState.configured
+                                        ? 'No open tickets'
+                                        : <>Add <span className="font-mono text-text-secondary">url</span>, <span className="font-mono text-text-secondary">email</span>, <span className="font-mono text-text-secondary">api_token</span> to <span className="font-mono text-text-secondary">internal_jira</span> in <span className="font-mono text-text-secondary">CLIENT_SOURCES.yaml</span></>
+                                }
                             </div>
                         </div>
                     ) : (
@@ -259,9 +277,9 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                                     className="w-full flex items-center gap-2 px-3 py-2 glass-card hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
                                 >
                                     <span className={`text-[10px] ${ticket.priority === 'Highest' ? 'text-red-400' :
-                                            ticket.priority === 'High' ? 'text-orange-400' :
-                                                ticket.priority === 'Medium' ? 'text-yellow-400' :
-                                                    'text-blue-400'
+                                        ticket.priority === 'High' ? 'text-orange-400' :
+                                            ticket.priority === 'Medium' ? 'text-yellow-400' :
+                                                'text-blue-400'
                                         }`}>
                                         {ticket.priority === 'Highest' ? '⬆️' : ticket.priority === 'High' ? '↑' : ticket.priority === 'Medium' ? '→' : '↓'}
                                     </span>

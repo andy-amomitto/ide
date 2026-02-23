@@ -25,6 +25,7 @@ import { ensureConversationTable, saveMessage, getHistory, clearHistory, listCon
 import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js';
 import { saveFile } from './files.js';
 import { generateContext } from './workspace.js';
+import { fetchVantaTests, fetchJiraTickets } from './integrations.js';
 
 const app = Fastify({ logger: true });
 
@@ -39,6 +40,20 @@ await app.register(cors, {
     },
     methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+});
+
+// ─── Integrations ───────────────────────────────────────────────────────────
+
+app.get('/integrations/vanta/tests', async (request) => {
+    const { engagement_path } = request.query as { engagement_path?: string };
+    if (!engagement_path) return { tests: [], configured: false, error: 'engagement_path required' };
+    return fetchVantaTests(engagement_path);
+});
+
+app.get('/integrations/jira/tickets', async (request) => {
+    const { engagement_path } = request.query as { engagement_path?: string };
+    if (!engagement_path) return { tickets: [], configured: false, error: 'engagement_path required' };
+    return fetchJiraTickets(engagement_path);
 });
 
 // ─── Health ─────────────────────────────────────────────────────────────────

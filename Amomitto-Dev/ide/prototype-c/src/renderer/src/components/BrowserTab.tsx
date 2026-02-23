@@ -139,13 +139,13 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
             )}
 
             {/* Browser content — inline webview */}
-            <div style={{ flex: 1, position: 'relative', minHeight: 0, overflow: 'hidden', borderRadius: '0 0 12px 12px' }}>
+            <div className="flex-1 overflow-hidden" style={{ borderRadius: '0 0 12px 12px' }}>
                 <webview
                     ref={webviewRef}
                     src="https://www.google.com"
                     partition={`persist:${tenantId}`}
                     allowpopups="true"
-                    style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 'none' }}
+                    style={{ width: '100%', height: '100%', border: 'none' }}
                 />
             </div>
         </div>

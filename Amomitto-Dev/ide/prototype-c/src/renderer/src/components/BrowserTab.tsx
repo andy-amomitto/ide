@@ -74,7 +74,7 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
     const reload = () => webviewRef.current?.reload?.();
 
     return (
-        <div className="flex-1 flex flex-col overflow-hidden gap-[1px]">
+        <div className="h-full flex flex-col overflow-hidden gap-[1px]">
             {/* Browser Chrome Bar */}
             <div className="glass-panel-flat flex items-center gap-2 px-3 py-2 shrink-0">
                 {/* Navigation buttons */}
@@ -138,16 +138,15 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
                 </div>
             )}
 
-            {/* Browser content — inline webview */}
-            <div className="flex-1 overflow-hidden" style={{ borderRadius: '0 0 12px 12px' }}>
-                <webview
-                    ref={webviewRef}
-                    src="https://www.google.com"
-                    partition={`persist:${tenantId}`}
-                    allowpopups="true"
-                    style={{ width: '100%', height: '100%', border: 'none' }}
-                />
-            </div>
+            {/* Browser content — inline webview, uses remaining height */}
+            <webview
+                ref={webviewRef}
+                src="https://www.google.com"
+                partition={`persist:${tenantId}`}
+                allowpopups="true"
+                className="flex-1"
+                style={{ minHeight: 0, border: 'none', borderRadius: '0 0 12px 12px' }}
+            />
         </div>
     );
 }

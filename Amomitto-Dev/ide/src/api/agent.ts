@@ -359,12 +359,6 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
                         activeBlocks.set(event.index, event.content_block);
                         if (event.content_block?.type === 'tool_use') {
                             inputJsonBuf.set(event.index, '');
-                            yield {
-                                type: 'tool_call',
-                                id: event.content_block.id,
-                                tool: event.content_block.name,
-                                args: {},
-                            };
                         }
                         break;
 

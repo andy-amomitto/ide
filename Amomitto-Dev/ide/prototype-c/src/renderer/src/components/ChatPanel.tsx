@@ -352,6 +352,10 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 conversationId,
                 attachedFiles: attachedFiles.length > 0 ? attachedFiles : undefined,
                 engagementPath,
+                history: messages.filter(m => m.content && !m.streaming).map(m => ({
+                    role: m.role as 'user' | 'assistant',
+                    content: m.content,
+                })),
             });
 
             onRefresh();

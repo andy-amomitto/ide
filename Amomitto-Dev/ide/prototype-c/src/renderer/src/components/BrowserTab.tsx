@@ -43,9 +43,18 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
             }
         };
 
+        // Intercept popups (OAuth, login flows) and load them inline
+        const handleNewWindow = (e: any) => {
+            e.preventDefault();
+            if (e.url && wv.loadURL) {
+                wv.loadURL(e.url);
+            }
+        };
+
         const handleReady = () => {
             wv.addEventListener('did-navigate', handleNav);
             wv.addEventListener('did-navigate-in-page', handleNav);
+            wv.addEventListener('new-window', handleNewWindow);
         };
 
         wv.addEventListener('dom-ready', handleReady);
@@ -55,6 +64,7 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
             try {
                 wv.removeEventListener('did-navigate', handleNav);
                 wv.removeEventListener('did-navigate-in-page', handleNav);
+                wv.removeEventListener('new-window', handleNewWindow);
             } catch { /* cleanup */ }
         };
     }, []);

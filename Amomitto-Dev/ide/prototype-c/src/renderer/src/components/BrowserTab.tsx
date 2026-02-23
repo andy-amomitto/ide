@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 interface Bookmark {
     name: string;
@@ -10,69 +10,68 @@ interface Props {
     bookmarks: Bookmark[];
 }
 
+// Extend JSX for webview tag
+declare global {
+    namespace JSX {
+        interface IntrinsicElements {
+            webview: React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement> & {
+                src?: string;
+                partition?: string;
+                allowpopups?: string;
+                nodeintegration?: string;
+            };
+        }
+    }
+}
+
 export default function BrowserTab({ tenantId, bookmarks }: Props) {
     const [url, setUrl] = useState('https://www.google.com');
     const [inputUrl, setInputUrl] = useState('');
     const [isSecure, setIsSecure] = useState(true);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const api = window.electronAPI;
+    const webviewRef = useRef<any>(null);
 
-    // Position the WebContentsView over this component
-    const updateViewBounds = useCallback(() => {
-        if (!containerRef.current || !api) return;
-        const rect = containerRef.current.getBoundingClientRect();
-        api.browserShow(tenantId, {
-            x: Math.round(rect.x),
-            y: Math.round(rect.y),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height),
-        });
-    }, [tenantId, api]);
-
+    // Listen for navigation events on the webview
     useEffect(() => {
-        updateViewBounds();
-        window.addEventListener('resize', updateViewBounds);
-        return () => {
-            window.removeEventListener('resize', updateViewBounds);
-            api?.browserHide(tenantId);
-        };
-    }, [tenantId, updateViewBounds, api]);
+        const wv = webviewRef.current;
+        if (!wv) return;
 
-    // Poll URL changes
-    useEffect(() => {
-        if (!api) return;
-        const interval = setInterval(async () => {
-            const currentUrl = await api.browserGetUrl(tenantId);
-            if (currentUrl && currentUrl !== url) {
+        const handleNav = () => {
+            const currentUrl = wv.getURL?.();
+            if (currentUrl) {
                 setUrl(currentUrl);
                 setIsSecure(currentUrl.startsWith('https://'));
             }
-        }, 1000);
-        return () => clearInterval(interval);
-    }, [tenantId, url, api]);
+        };
+
+        const handleReady = () => {
+            wv.addEventListener('did-navigate', handleNav);
+            wv.addEventListener('did-navigate-in-page', handleNav);
+        };
+
+        wv.addEventListener('dom-ready', handleReady);
+
+        return () => {
+            wv.removeEventListener('dom-ready', handleReady);
+            try {
+                wv.removeEventListener('did-navigate', handleNav);
+                wv.removeEventListener('did-navigate-in-page', handleNav);
+            } catch { /* cleanup */ }
+        };
+    }, []);
 
     const navigate = (targetUrl: string) => {
         const fullUrl = targetUrl.match(/^https?:\/\//) ? targetUrl : `https://${targetUrl}`;
-        api?.browserNavigate(tenantId, fullUrl);
+        const wv = webviewRef.current;
+        if (wv?.loadURL) {
+            wv.loadURL(fullUrl);
+        }
         setUrl(fullUrl);
         setInputUrl('');
     };
 
-    // Fallback for non-Electron (dev in regular browser)
-    if (!api) {
-        return (
-            <div className="flex-1 flex flex-col overflow-hidden">
-                <div className="glass-panel flex-1 flex items-center justify-center">
-                    <div className="text-center opacity-40">
-                        <p className="text-[14px] text-text-secondary">Embedded Browser</p>
-                        <p className="text-[12px] text-text-tertiary mt-1">
-                            Available in Electron desktop app
-                        </p>
-                    </div>
-                </div>
-            </div>
-        );
-    }
+    const goBack = () => webviewRef.current?.goBack?.();
+    const goForward = () => webviewRef.current?.goForward?.();
+    const reload = () => webviewRef.current?.reload?.();
 
     return (
         <div className="flex-1 flex flex-col overflow-hidden gap-[1px]">
@@ -81,19 +80,19 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
                 {/* Navigation buttons */}
                 <div className="flex items-center gap-1">
                     <button
-                        onClick={() => api.browserBack(tenantId)}
+                        onClick={goBack}
                         className="glass-button-secondary w-7 h-7 flex items-center justify-center text-[12px] rounded-md"
                     >
                         ←
                     </button>
                     <button
-                        onClick={() => api.browserForward(tenantId)}
+                        onClick={goForward}
                         className="glass-button-secondary w-7 h-7 flex items-center justify-center text-[12px] rounded-md"
                     >
                         →
                     </button>
                     <button
-                        onClick={() => api.browserRefresh(tenantId)}
+                        onClick={reload}
                         className="glass-button-secondary w-7 h-7 flex items-center justify-center text-[12px] rounded-md"
                     >
                         ↻
@@ -139,17 +138,14 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
                 </div>
             )}
 
-            {/* Browser content area — WebContentsView overlays this */}
-            <div
-                ref={containerRef}
-                className="flex-1 relative"
-                style={{ minHeight: 0 }}
-            >
-                {/* WebContentsView renders on top of this div */}
-                <div className="absolute inset-0 flex items-center justify-center bg-black/20 rounded-b-xl">
-                    <span className="text-[12px] text-text-tertiary">Loading browser...</span>
-                </div>
-            </div>
+            {/* Browser content — inline webview */}
+            <webview
+                ref={webviewRef}
+                src="https://www.google.com"
+                partition={`persist:${tenantId}`}
+                allowpopups="true"
+                style={{ flex: 1, minHeight: 0, border: 'none', borderRadius: '0 0 12px 12px' }}
+            />
         </div>
     );
 }

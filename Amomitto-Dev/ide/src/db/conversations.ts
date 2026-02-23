@@ -40,7 +40,6 @@ export async function ensureConversationTable(): Promise<void> {
         CREATE TABLE IF NOT EXISTS conversation_message (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             tenant_id VARCHAR(100) NOT NULL,
-            conversation_id UUID NOT NULL DEFAULT gen_random_uuid(),
             role VARCHAR(20) NOT NULL,
             content TEXT NOT NULL,
             thinking TEXT,
@@ -56,18 +55,24 @@ export async function ensureConversationTable(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_conversation_tenant
         ON conversation_message (tenant_id, created_at)
     `);
-    // Index for fast conversation lookups
-    await query(`
-        CREATE INDEX IF NOT EXISTS idx_conversation_id
-        ON conversation_message (conversation_id, created_at)
-    `);
 
-    // Migration: add conversation_id to existing rows if column doesn't exist
+    // Migration: add conversation_id column if it doesn't exist
     try {
-        await query(`ALTER TABLE conversation_message ADD COLUMN IF NOT EXISTS conversation_id UUID DEFAULT gen_random_uuid()`);
+        await query(`ALTER TABLE conversation_message ADD COLUMN conversation_id UUID DEFAULT gen_random_uuid()`);
+        console.log('✅ Added conversation_id column to conversation_message');
     } catch {
-        // Column already exists
+        // Column already exists — expected
     }
+
+    // Backfill: assign conversation_id to any rows that have NULL
+    try {
+        await query(`UPDATE conversation_message SET conversation_id = gen_random_uuid() WHERE conversation_id IS NULL`);
+    } catch { /* ignore */ }
+
+    // Index for conversation lookups
+    try {
+        await query(`CREATE INDEX IF NOT EXISTS idx_conversation_id ON conversation_message (conversation_id, created_at)`);
+    } catch { /* ignore if already exists */ }
 }
 
 /**

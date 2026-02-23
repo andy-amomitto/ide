@@ -31,6 +31,7 @@ interface Props {
 
 // Parse <!-- FILE: name.md --> ... <!-- /FILE --> markers
 function parseFileBlocks(content: string): Array<{ type: 'text'; text: string } | { type: 'file'; filename: string; content: string }> {
+    if (!content) return [{ type: 'text', text: content || '' }];
     const parts: Array<{ type: 'text'; text: string } | { type: 'file'; filename: string; content: string }> = [];
     const regex = /<!-- FILE: (.+?) -->\n?(.*?)\n?<!-- \/FILE -->/gs;
     let lastIndex = 0;

@@ -8,9 +8,13 @@
 import { WebContentsView, session, BrowserWindow, ipcMain } from 'electron';
 
 const views = new Map<string, WebContentsView>();
+let _mainWindow: BrowserWindow | null = null;
 
-export function createClientBrowser(tenantId: string, win: BrowserWindow): WebContentsView {
-    // Check if view already exists
+function getWindow(): BrowserWindow | null {
+    return _mainWindow || BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+}
+
+export function createClientBrowser(tenantId: string): WebContentsView {
     const existing = views.get(tenantId);
     if (existing) return existing;
 
@@ -34,9 +38,15 @@ export function createClientBrowser(tenantId: string, win: BrowserWindow): WebCo
     return view;
 }
 
-export function showBrowserView(tenantId: string, win: BrowserWindow, bounds: { x: number; y: number; width: number; height: number }) {
-    const view = views.get(tenantId);
-    if (!view) return;
+export function showBrowserView(tenantId: string, bounds: { x: number; y: number; width: number; height: number }) {
+    const win = getWindow();
+    if (!win) return;
+
+    let view = views.get(tenantId);
+    if (!view) {
+        view = createClientBrowser(tenantId);
+        if (!view) return;
+    }
 
     // Add to window if not already
     if (!win.contentView.children.includes(view)) {
@@ -46,23 +56,24 @@ export function showBrowserView(tenantId: string, win: BrowserWindow, bounds: { 
     view.setVisible(true);
 }
 
-export function hideBrowserView(tenantId: string, win: BrowserWindow) {
+export function hideBrowserView(tenantId: string) {
     const view = views.get(tenantId);
     if (!view) return;
     view.setVisible(false);
 }
 
-export function hideAllBrowserViews(win: BrowserWindow) {
+export function hideAllBrowserViews() {
     for (const view of views.values()) {
         view.setVisible(false);
     }
 }
 
-export function registerBrowserIPC() {
+export function registerBrowserIPC(mainWindow: BrowserWindow) {
+    _mainWindow = mainWindow;
+
     ipcMain.handle('browser:navigate', (_event, tenantId: string, url: string) => {
         const view = views.get(tenantId);
         if (view) {
-            // Add protocol if missing
             const fullUrl = url.match(/^https?:\/\//) ? url : `https://${url}`;
             view.webContents.loadURL(fullUrl);
         }
@@ -100,28 +111,15 @@ export function registerBrowserIPC() {
     });
 
     ipcMain.handle('browser:show', (_event, tenantId: string, bounds: { x: number; y: number; width: number; height: number }) => {
-        const win = BrowserWindow.getFocusedWindow();
-        if (win) {
-            // Auto-create the view if it doesn't exist yet
-            if (!views.has(tenantId)) {
-                createClientBrowser(tenantId, win);
-            }
-            showBrowserView(tenantId, win, bounds);
-        }
+        showBrowserView(tenantId, bounds);
     });
 
     ipcMain.handle('browser:hide', (_event, tenantId: string) => {
-        const win = BrowserWindow.getFocusedWindow();
-        if (win) {
-            hideBrowserView(tenantId, win);
-        }
+        hideBrowserView(tenantId);
     });
 
     ipcMain.handle('browser:hideAll', () => {
-        const win = BrowserWindow.getFocusedWindow();
-        if (win) {
-            hideAllBrowserViews(win);
-        }
+        hideAllBrowserViews();
     });
 
     ipcMain.handle('browser:clearSession', (_event, tenantId: string) => {

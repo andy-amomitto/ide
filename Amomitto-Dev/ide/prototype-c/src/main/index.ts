@@ -349,7 +349,7 @@ app.whenReady().then(async () => {
 
   // ─── Browser IPC ────────────────────────────────────────────────────
   const { registerBrowserIPC } = await import('./browser-view')
-  registerBrowserIPC()
+  registerBrowserIPC(mainWindow!)
 
   // ─── File IPC ────────────────────────────────────────────────────────
 

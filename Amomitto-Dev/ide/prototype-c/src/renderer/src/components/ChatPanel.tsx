@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { api, type Manifest, type ChatResponse } from '../api';
+import { api, type Manifest, type ChatResponse, type AgentEvent } from '../api';
 import ActivityLog from './ActivityLog';
 import PromptTemplates from './PromptTemplates';
 import SaveCard from './SaveCard';
+import AgentStepBlock, { type ToolStep } from './AgentStepBlock';
 import type { ChatReference } from './DocumentViewer';
 
 interface ChatMessage {
@@ -18,6 +19,7 @@ interface ChatMessage {
     latencyMs?: number;
     timestamp: Date;
     streaming?: boolean;
+    toolSteps?: ToolStep[];
 }
 
 interface Props {
@@ -275,39 +277,91 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         setSending(true);
         setStatusStep('Preparing context...');
 
+        // Create a placeholder assistant message that we'll update
+        const assistantId = crypto.randomUUID();
+        const assistantMsg: ChatMessage = {
+            id: assistantId,
+            role: 'assistant',
+            content: '',
+            thinking: '',
+            toolSteps: [],
+            streaming: true,
+            timestamp: new Date(),
+        };
+        setMessages(prev => [...prev, assistantMsg]);
+
         try {
             if (attachedFiles.length > 0) {
-                setStatusStep(`Reading ${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''}...`);
-                await new Promise(r => setTimeout(r, 300));
+                setStatusStep(`Attaching ${attachedFiles.length} file(s)...`);
             }
-            setStatusStep(thinkingEnabled ? 'Thinking...' : 'Generating response...');
-            const response = await api.chat(fullMessage, tenantId, thinkingEnabled, conversationId, attachedFiles.length > 0 ? attachedFiles : undefined);
-            if (response.conversation_id) setConversationId(response.conversation_id);
 
-            const assistantMsg: ChatMessage = {
-                id: crypto.randomUUID(),
-                role: 'assistant',
-                content: response.reply,
-                thinking: response.thinking,
-                sources: response.sources,
-                context: response.context,
-                model: response.model,
-                latencyMs: response.latencyMs,
-                timestamp: new Date(),
-                streaming: true,
-            };
+            await api.chatStream(fullMessage, tenantId, (event: AgentEvent) => {
+                setMessages(prev => prev.map(m => {
+                    if (m.id !== assistantId) return m;
+                    const updated = { ...m };
 
-            setMessages(prev => [...prev, assistantMsg]);
+                    switch (event.type) {
+                        case 'init':
+                            setConversationId(event.conversation_id);
+                            break;
+                        case 'status':
+                            setStatusStep(event.message);
+                            break;
+                        case 'thinking':
+                            updated.thinking = (updated.thinking || '') + event.content;
+                            break;
+                        case 'tool_call':
+                            setStatusStep(`Running ${event.tool}...`);
+                            updated.toolSteps = [...(updated.toolSteps || []), {
+                                id: event.id,
+                                tool: event.tool,
+                                args: event.args,
+                                status: 'running' as const,
+                            }];
+                            break;
+                        case 'tool_result':
+                            updated.toolSteps = (updated.toolSteps || []).map(s =>
+                                s.id === event.id
+                                    ? { ...s, output: event.output, duration_ms: event.duration_ms, status: 'done' as const }
+                                    : s
+                            );
+                            break;
+                        case 'text_delta':
+                            setStatusStep(null);
+                            updated.content += event.content;
+                            break;
+                        case 'done':
+                            updated.latencyMs = event.latency_ms;
+                            updated.model = event.model;
+                            updated.streaming = false;
+                            updated.context = {
+                                skills_used: [],
+                                chunks_retrieved: 0,
+                                total_context_tokens: event.usage.input_tokens,
+                            };
+                            break;
+                        case 'error':
+                            updated.content += `\n\n❌ Error: ${event.message}`;
+                            updated.streaming = false;
+                            break;
+                    }
+                    return updated;
+                }));
+            }, {
+                thinking: thinkingEnabled,
+                conversationId,
+                attachedFiles: attachedFiles.length > 0 ? attachedFiles : undefined,
+                engagementPath,
+            });
+
             onRefresh();
             refreshConvList();
         } catch (err) {
-            const errorMsg: ChatMessage = {
-                id: crypto.randomUUID(),
-                role: 'assistant',
-                content: `❌ Error: ${err instanceof Error ? err.message : 'Failed to connect to API'}`,
-                timestamp: new Date(),
-            };
-            setMessages(prev => [...prev, errorMsg]);
+            setMessages(prev => prev.map(m =>
+                m.id === assistantId
+                    ? { ...m, content: `❌ Error: ${err instanceof Error ? err.message : 'Failed to connect to API'}`, streaming: false }
+                    : m
+            ));
         } finally {
             setSending(false);
             setStatusStep(null);
@@ -362,6 +416,13 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                     <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                         <div className={`max-w-[92%] ${msg.role === 'user' ? 'bg-accent/15 border border-accent/20 px-3 py-2' : 'px-3 py-2'}`}>
                             {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} isStreaming={msg.streaming} />}
+                            {msg.toolSteps && msg.toolSteps.length > 0 && (
+                                <div className="mb-1.5">
+                                    {msg.toolSteps.map(step => (
+                                        <AgentStepBlock key={step.id} step={step} />
+                                    ))}
+                                </div>
+                            )}
                             {msg.role === 'assistant' ? (
                                 <StreamingMessage msg={msg} tenantId={tenantId} engagementPath={engagementPath || ''}
                                     onStreamDone={() => setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, streaming: false } : m))} />
@@ -478,29 +539,30 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
 // ─── Thinking Block ──────────────────────────────────────────────────────────
 
 function ThinkingBlock({ thinking, latencyMs, isStreaming }: { thinking: string; latencyMs?: number; isStreaming?: boolean }) {
-    const [open, setOpen] = useState(!!isStreaming); // Auto-expand for new messages
-    const [thinkingChars, setThinkingChars] = useState(isStreaming ? 0 : thinking.length);
+    const [open, setOpen] = useState(!!isStreaming);
     const duration = latencyMs ? `${(latencyMs / 1000).toFixed(1)}s` : '';
+    const scrollRef = useRef<HTMLDivElement>(null);
 
-    // Typewriter for thinking text
+    // Auto-scroll thinking content as it streams in
     useEffect(() => {
-        if (thinkingChars >= thinking.length) return;
-        const timer = setTimeout(() => {
-            setThinkingChars(prev => Math.min(prev + 30, thinking.length));
-        }, 16);
-        return () => clearTimeout(timer);
-    }, [thinkingChars, thinking.length]);
+        if (scrollRef.current && isStreaming) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+    }, [thinking, isStreaming]);
+
+    // Auto-expand when streaming starts
+    useEffect(() => {
+        if (isStreaming && thinking.length > 0) setOpen(true);
+    }, [isStreaming, thinking.length > 0]);
 
     // Auto-collapse when streaming is done
     useEffect(() => {
-        if (!isStreaming && open && thinkingChars >= thinking.length) {
+        if (!isStreaming && open && thinking.length > 0) {
             const timer = setTimeout(() => setOpen(false), 2000);
             return () => clearTimeout(timer);
         }
         return undefined;
-    }, [isStreaming, open, thinkingChars, thinking.length]);
-
-    const displayThinking = thinking.slice(0, thinkingChars);
+    }, [isStreaming, open, thinking.length]);
 
     return (
         <div className="mb-2 pb-2 border-b border-white/[0.04]">
@@ -509,10 +571,11 @@ function ThinkingBlock({ thinking, latencyMs, isStreaming }: { thinking: string;
                 className="flex items-center gap-1.5 text-[10px] text-text-tertiary hover:text-text-secondary transition-colors w-full py-0.5"
             >
                 <span className={`transition-transform duration-200 text-[9px] ${open ? 'rotate-90' : ''}`}>▸</span>
-                <span>Thought for {duration || '...'}</span>
+                <span>{isStreaming ? 'Thinking...' : `Thought for ${duration || '...'}`}</span>
             </button>
             {open && (
                 <div
+                    ref={scrollRef}
                     className="mt-1.5 px-3 py-2 text-[10px] text-text-tertiary leading-relaxed overflow-y-auto max-h-52 whitespace-pre-wrap break-words"
                     style={{
                         background: 'rgba(255, 255, 255, 0.02)',
@@ -520,8 +583,8 @@ function ThinkingBlock({ thinking, latencyMs, isStreaming }: { thinking: string;
                         fontFamily: "'SF Mono', Menlo, monospace",
                     }}
                 >
-                    {displayThinking}
-                    {thinkingChars < thinking.length && <span className="inline-block w-1 h-2.5 bg-text-tertiary/40 animate-pulse ml-0.5 align-middle" />}
+                    {thinking}
+                    {isStreaming && <span className="inline-block w-1 h-2.5 bg-text-tertiary/40 animate-pulse ml-0.5 align-middle" />}
                 </div>
             )}
         </div>
@@ -532,32 +595,13 @@ function ThinkingBlock({ thinking, latencyMs, isStreaming }: { thinking: string;
 
 // ─── Streaming Message with Typewriter + File Refs ──────────────────────────
 
-function StreamingMessage({ msg, tenantId, engagementPath, onStreamDone }: {
-    msg: ChatMessage; tenantId: string; engagementPath: string; onStreamDone: () => void;
+function StreamingMessage({ msg, tenantId, engagementPath }: {
+    msg: ChatMessage; tenantId: string; engagementPath: string; onStreamDone?: () => void;
 }) {
-    const [visibleChars, setVisibleChars] = useState(msg.streaming ? 0 : msg.content.length);
-    const content = msg.content;
-
-    useEffect(() => {
-        if (!msg.streaming || visibleChars >= content.length) {
-            if (msg.streaming) onStreamDone();
-            return;
-        }
-        // Reveal ~40 chars per frame (fast typewriter)
-        const timer = setTimeout(() => {
-            setVisibleChars(prev => Math.min(prev + 40, content.length));
-        }, 16);
-        return () => clearTimeout(timer);
-    }, [visibleChars, content.length, msg.streaming, onStreamDone]);
-
-    const displayContent = content.slice(0, visibleChars);
-    const isStreaming = visibleChars < content.length;
-
     // Custom renderer for clickable file references
     const markdownComponents = useMemo(() => ({
         code: ({ children, className }: any) => {
             const text = String(children).trim();
-            // Check if it looks like a filename
             const isFile = /\.(md|yaml|yml|py|tsx?|jsx?|json|csv|sh|txt|xlsx?|docx?|pdf)$/i.test(text);
             if (isFile && !className) {
                 return (
@@ -565,7 +609,6 @@ function StreamingMessage({ msg, tenantId, engagementPath, onStreamDone }: {
                         className="px-1 py-0.5 text-accent cursor-pointer hover:underline"
                         style={{ background: 'rgba(74, 158, 255, 0.12)', fontFamily: "'SF Mono', Menlo, monospace" }}
                         onClick={() => {
-                            // Dispatch event to open file in document canvas
                             window.dispatchEvent(new CustomEvent('open-document', { detail: { filename: text } }));
                         }}
                         title={`Open ${text}`}
@@ -578,9 +621,17 @@ function StreamingMessage({ msg, tenantId, engagementPath, onStreamDone }: {
         },
     }), []);
 
+    if (!msg.content) {
+        return msg.streaming ? (
+            <div className="prose-glass text-[11px]">
+                <span className="inline-block w-1.5 h-3 bg-accent/60 animate-pulse align-middle" />
+            </div>
+        ) : null;
+    }
+
     return (
         <div className="prose-glass text-[11px]">
-            {parseFileBlocks(displayContent).map((block, i) =>
+            {parseFileBlocks(msg.content).map((block, i) =>
                 block.type === 'text' ? (
                     <ReactMarkdown key={i} remarkPlugins={[remarkGfm]} components={markdownComponents}>
                         {block.text}
@@ -589,7 +640,7 @@ function StreamingMessage({ msg, tenantId, engagementPath, onStreamDone }: {
                     <SaveCard key={i} filename={block.filename} content={block.content} tenantId={tenantId} engagementPath={engagementPath} />
                 )
             )}
-            {isStreaming && <span className="inline-block w-1.5 h-3 bg-accent/60 animate-pulse ml-0.5 align-middle" />}
+            {msg.streaming && <span className="inline-block w-1.5 h-3 bg-accent/60 animate-pulse ml-0.5 align-middle" />}
         </div>
     );
 }

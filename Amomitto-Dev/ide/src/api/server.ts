@@ -272,6 +272,87 @@ app.post('/chat', async (request) => {
     return { ...response, conversation_id: conversationId };
 });
 
+// ─── Streaming Agent Chat ───────────────────────────────────────────────────
+
+import { runAgent, type AgentEvent } from './agent.js';
+
+app.post('/chat/stream', async (request, reply) => {
+    const { message, tenant_id, conversation_id, thinking, attached_files, engagement_path, history } = request.body as {
+        message: string;
+        tenant_id?: string;
+        conversation_id?: string;
+        thinking?: boolean;
+        attached_files?: Array<{ path: string; content: string }>;
+        engagement_path?: string;
+        history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    };
+
+    if (!message) {
+        reply.status(400);
+        return { error: 'message field is required' };
+    }
+
+    const tenantId = tenant_id || 'firmscribe';
+    const conversationId = conversation_id || crypto.randomUUID();
+
+    // Save user message
+    await saveMessage({ tenantId, conversationId, role: 'user', content: message });
+
+    // Set SSE headers
+    reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+    });
+
+    // Send conversation_id first
+    reply.raw.write(`data: ${JSON.stringify({ type: 'init', conversation_id: conversationId })}\n\n`);
+
+    // Collect full text for DB save
+    let fullReply = '';
+    let thinkingText = '';
+    let latencyMs = 0;
+    let model = '';
+
+    try {
+        for await (const event of runAgent({
+            message,
+            tenantId,
+            thinking,
+            history,
+            attachedFiles: attached_files,
+            engagementPath: engagement_path,
+        })) {
+            // Stream each event
+            reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+
+            // Accumulate for DB
+            if (event.type === 'text_delta') fullReply += event.content;
+            if (event.type === 'thinking') thinkingText += event.content;
+            if (event.type === 'done') {
+                latencyMs = event.latency_ms;
+                model = event.model;
+            }
+        }
+    } catch (err) {
+        reply.raw.write(`data: ${JSON.stringify({ type: 'error', message: (err as Error).message })}\n\n`);
+    }
+
+    // Save assistant response to DB
+    if (fullReply) {
+        await saveMessage({
+            tenantId,
+            conversationId,
+            role: 'assistant',
+            content: fullReply,
+            thinking: thinkingText || undefined,
+            latencyMs,
+        });
+    }
+
+    reply.raw.end();
+});
 // ─── Conversation History ───────────────────────────────────────────────────
 
 app.get('/conversations/:tenant_id', async (request) => {

@@ -38,6 +38,16 @@ export interface ChatResponse {
     latencyMs: number;
 }
 
+export type AgentEvent =
+    | { type: 'init'; conversation_id: string }
+    | { type: 'thinking'; content: string }
+    | { type: 'tool_call'; id: string; tool: string; args: Record<string, unknown> }
+    | { type: 'tool_result'; id: string; tool: string; output: string; duration_ms: number }
+    | { type: 'text_delta'; content: string }
+    | { type: 'status'; message: string }
+    | { type: 'done'; latency_ms: number; model: string; usage: { input_tokens: number; output_tokens: number } }
+    | { type: 'error'; message: string };
+
 export interface LoadResult {
     status: 'loaded' | 'already_loaded' | 'token_budget_exceeded';
     skill?: { id: string; name: string; tokenCount: number };
@@ -101,6 +111,59 @@ export const api = {
             body: JSON.stringify({ message, tenant_id: tenantId, conversation_id: conversationId, thinking, attached_files: attachedFiles }),
         });
         return res.json();
+    },
+
+    async chatStream(
+        message: string,
+        tenantId: string,
+        onEvent: (event: AgentEvent) => void,
+        options?: {
+            thinking?: boolean;
+            conversationId?: string;
+            attachedFiles?: Array<{ path: string; content: string }>;
+            engagementPath?: string;
+            history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        }
+    ): Promise<void> {
+        const res = await fetch(`${API_BASE}/chat/stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message,
+                tenant_id: tenantId,
+                conversation_id: options?.conversationId,
+                thinking: options?.thinking,
+                attached_files: options?.attachedFiles,
+                engagement_path: options?.engagementPath,
+                history: options?.history,
+            }),
+        });
+
+        if (!res.ok || !res.body) {
+            throw new Error(`Stream failed: ${res.status}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+                if (line.startsWith('data: ')) {
+                    try {
+                        const event = JSON.parse(line.slice(6)) as AgentEvent;
+                        onEvent(event);
+                    } catch { /* skip malformed */ }
+                }
+            }
+        }
     },
 
     async getConversations(tenantId: string, conversationId?: string, limit = 50): Promise<{

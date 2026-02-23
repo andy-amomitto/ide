@@ -287,6 +287,22 @@ app.whenReady().then(async () => {
   await startBackend()
   createWindow()
 
+  // ─── Webview popup handling ─────────────────────────────────────────
+  // Intercept new windows from webviews (OAuth, Google Sheets, etc.)
+  // and redirect them back into the same webview instead of opening
+  // a new Electron window
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      // If this webContents is a webview, load the URL inline
+      if (contents.getType() === 'webview') {
+        contents.loadURL(url)
+        return { action: 'deny' }
+      }
+      // For the main window, allow normal behavior
+      return { action: 'allow' }
+    })
+  })
+
   // ─── External Links ──────────────────────────────────────────────────
 
   ipcMain.handle('openExternal', (_e, url: string) => {

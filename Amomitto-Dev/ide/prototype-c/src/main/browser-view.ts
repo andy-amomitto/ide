@@ -100,9 +100,12 @@ export function registerBrowserIPC() {
     });
 
     ipcMain.handle('browser:show', (_event, tenantId: string, bounds: { x: number; y: number; width: number; height: number }) => {
-        // We need the focused window
         const win = BrowserWindow.getFocusedWindow();
         if (win) {
+            // Auto-create the view if it doesn't exist yet
+            if (!views.has(tenantId)) {
+                createClientBrowser(tenantId, win);
+            }
             showBrowserView(tenantId, win, bounds);
         }
     });

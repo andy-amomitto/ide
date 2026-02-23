@@ -48,7 +48,7 @@ body {
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
-  border-radius: 12px;
+  border-radius: 0;
   box-shadow: var(--glass-shadow);
 }
 
@@ -64,7 +64,7 @@ body {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
+  border-radius: 0;
   transition: all 0.2s ease;
 }
 
@@ -78,7 +78,7 @@ body {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
+  border-radius: 0;
   color: var(--text-primary);
   outline: none;
   transition: border-color 0.2s ease;
@@ -94,7 +94,7 @@ body {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(74, 158, 255, 0.3);
-  border-radius: 8px;
+  border-radius: 0;
   color: #4a9eff;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -109,7 +109,7 @@ body {
 .glass-button-secondary {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
+  border-radius: 0;
   color: var(--text-secondary);
   cursor: pointer;
   transition: all 0.2s ease;
@@ -227,7 +227,7 @@ body {
 .prose-glass code {
   background: rgba(255, 255, 255, 0.08);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 0;
   font-family: 'SF Mono', Menlo, monospace;
   font-size: 0.9em;
 }
@@ -235,7 +235,7 @@ body {
 .prose-glass pre {
   background: rgba(0, 0, 0, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
+  border-radius: 0;
   padding: 12px 16px;
   overflow-x: auto;
   margin: 0.75em 0;
@@ -384,7 +384,7 @@ body {
   position: absolute;
   z-index: 50;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: 0;
   font-size: 11px;
   font-weight: 600;
   color: white;

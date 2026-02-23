@@ -155,7 +155,7 @@ export default function BrowserTab({ tenantId, bookmarks }: Props) {
                 partition={`persist:${tenantId}`}
                 allowpopups="true"
                 className="flex-1"
-                style={{ minHeight: 0, border: 'none', borderRadius: '0 0 12px 12px' }}
+                style={{ minHeight: 0, border: 'none' }}
             />
         </div>
     );

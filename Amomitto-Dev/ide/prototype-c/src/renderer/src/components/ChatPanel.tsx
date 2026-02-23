@@ -203,19 +203,37 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         // Build context from active reference and mentioned files
         let fullMessage = text;
         const attachedFiles: Array<{ path: string; content: string }> = [];
+        const attachedPaths = new Set<string>();
 
         // Attach reference from line selection
         if (activeRef) {
             attachedFiles.push({ path: activeRef.path, content: activeRef.selectedText });
+            attachedPaths.add(activeRef.path);
             fullMessage = `Re: ${activeRef.filename}:L${activeRef.startLine}-${activeRef.endLine}\n\n${text}`;
         }
 
-        // Read and attach @mentioned files
+        // Read and attach files from dropdown-selected mentions
         for (const mf of mentionedFiles) {
+            if (attachedPaths.has(mf.path)) continue;
             try {
                 const content = await window.electronAPI?.readTextFile(mf.path);
-                if (content) attachedFiles.push({ path: mf.path, content });
+                if (content) { attachedFiles.push({ path: mf.path, content }); attachedPaths.add(mf.path); }
             } catch { /* skip unreadable files */ }
+        }
+
+        // Also parse @filename from typed text (for users who type manually without dropdown)
+        const atMentions = text.match(/@([\w._-]+(?:\.[\w]+)?)/g);
+        if (atMentions) {
+            for (const mention of atMentions) {
+                const filename = mention.slice(1); // remove @
+                const match = flatFiles.find(f => f.filename.toLowerCase() === filename.toLowerCase());
+                if (match && !attachedPaths.has(match.path)) {
+                    try {
+                        const content = await window.electronAPI?.readTextFile(match.path);
+                        if (content) { attachedFiles.push({ path: match.path, content }); attachedPaths.add(match.path); }
+                    } catch { /* skip */ }
+                }
+            }
         }
 
         const userMsg: ChatMessage = {

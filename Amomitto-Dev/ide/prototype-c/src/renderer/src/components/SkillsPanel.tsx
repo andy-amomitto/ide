@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { api, type Manifest, type Skill } from '../api';
+import { useState } from 'react';
+import { api, type Manifest } from '../api';
 
 interface FileTreeNode {
     name: string;
@@ -159,17 +159,9 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
 // ─── Skills Panel ────────────────────────────────────────────────────────────
 
 export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTree, engagementPath }: Props) {
-    const [skills, setSkills] = useState<Skill[]>([]);
-    const [showPicker, setShowPicker] = useState(false);
-    const [search, setSearch] = useState('');
-    const [loading, setLoading] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const [selectedFile, setSelectedFile] = useState<string | null>(null);
     const [contextMenu, setContextMenu] = useState<{ x: number; y: number; doc: string } | null>(null);
-
-    useEffect(() => {
-        api.getSkills().then(r => setSkills(r.skills)).catch(() => { });
-    }, []);
 
     const [renamingPath, setRenamingPath] = useState<string | null>(null);
     const [renameValue, setRenameValue] = useState('');
@@ -197,26 +189,6 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
         setTimeout(() => onSelectDoc(fullPath), 300);
     };
 
-    // ... (rest of component continues below)
-
-    const loadedSkills = manifest?.skills_loaded || [];
-
-    const loadSkill = async (id: string) => {
-        setLoading(id);
-        try {
-            await api.loadSkill(id);
-            onRefresh();
-        } finally {
-            setLoading(null);
-        }
-    };
-
-    const filteredSkills = skills.filter(s =>
-        s.id.toLowerCase().includes(search.toLowerCase()) ||
-        s.name.toLowerCase().includes(search.toLowerCase()) ||
-        s.description.toLowerCase().includes(search.toLowerCase())
-    );
-
     // Drag-drop handler for documents
     const handleDrop = async (e: React.DragEvent) => {
         e.preventDefault();
@@ -230,59 +202,8 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
 
     return (
         <div className="glass-panel flex-1 flex flex-col overflow-hidden">
-            {/* Skills Section */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06]">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">
-                    Skills ({loadedSkills.length})
-                </span>
-                <button
-                    onClick={() => setShowPicker(true)}
-                    className="text-[10px] text-accent hover:text-white transition-colors"
-                    title="Load skill"
-                >
-                    +
-                </button>
-            </div>
-
-            {/* Compact skill rows — 28px each */}
-            <div className="overflow-y-auto">
-                {loadedSkills.length === 0 && (
-                    <p className="text-[11px] text-text-tertiary italic py-3 text-center">
-                        No skills loaded
-                    </p>
-                )}
-                {loadedSkills.map(id => {
-                    const skill = skills.find(s => s.id === id);
-                    return (
-                        <div
-                            key={id}
-                            className="group flex items-center justify-between px-3 h-7 hover:bg-white/[0.04] transition-colors cursor-default"
-                        >
-                            <span className="text-[12px] text-text-primary truncate">
-                                {skill?.name || id}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                                <span className="text-[10px] text-text-tertiary font-mono">
-                                    {skill ? `${(skill.token_count / 1000).toFixed(1)}k` : ''}
-                                </span>
-                                <button
-                                    onClick={async () => {
-                                        await api.unloadSkill(id);
-                                        onRefresh();
-                                    }}
-                                    className="text-text-tertiary hover:text-red-400 transition-colors text-[10px] opacity-0 group-hover:opacity-100 w-4 text-center"
-                                    title="Remove skill"
-                                >
-                                    ✕
-                                </button>
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
-
             {/* Documents — VS Code-style file tree */}
-            <div className="border-t border-white/[0.06] flex flex-col flex-1 min-h-0 overflow-hidden">
+            <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
                 {/* Toolbar row */}
                 <div className="flex items-center justify-between px-3 h-6">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">
@@ -410,66 +331,6 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                 </div>
             )}
 
-            {/* Skill Picker Modal */}
-            {showPicker && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-                    <div className="glass-panel w-[520px] max-h-[70vh] flex flex-col overflow-hidden">
-                        <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
-                            <span className="text-[14px] font-semibold text-white">Load Skill</span>
-                            <button
-                                onClick={() => { setShowPicker(false); setSearch(''); }}
-                                className="text-text-tertiary hover:text-white transition-colors text-lg"
-                            >
-                                ✕
-                            </button>
-                        </div>
-                        <div className="px-5 py-3">
-                            <input
-                                type="text"
-                                value={search}
-                                onChange={e => setSearch(e.target.value)}
-                                placeholder="Search skills..."
-                                className="glass-input w-full px-4 py-2.5 text-[13px]"
-                                autoFocus
-                            />
-                        </div>
-                        <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-1.5">
-                            {filteredSkills.map(skill => {
-                                const isLoaded = loadedSkills.includes(skill.id);
-                                return (
-                                    <button
-                                        key={skill.id}
-                                        onClick={() => {
-                                            if (!isLoaded) {
-                                                loadSkill(skill.id);
-                                                setShowPicker(false);
-                                                setSearch('');
-                                            }
-                                        }}
-                                        disabled={isLoaded || loading === skill.id}
-                                        className={`w-full text-left glass-card px-4 py-3 ${isLoaded ? 'opacity-40' : 'cursor-pointer'}`}
-                                    >
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-[13px] font-medium text-white">
-                                                {skill.name}
-                                            </span>
-                                            <span className="text-[10px] text-text-tertiary font-mono">
-                                                {(skill.token_count / 1000).toFixed(1)}k tokens
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] text-text-secondary mt-1 line-clamp-2">
-                                            {skill.description}
-                                        </p>
-                                        {isLoaded && (
-                                            <span className="text-[10px] text-accent mt-1 inline-block">✓ Loaded</span>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

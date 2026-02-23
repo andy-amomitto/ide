@@ -23,26 +23,29 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc }: Props) {
     useEffect(() => {
         if (!selectedDoc) return;
 
-        // If already open, just activate
-        if (tabs.some(t => t.path === selectedDoc)) {
-            setActiveTab(selectedDoc);
-            return;
-        }
-
         const filename = selectedDoc.split('/').pop() || selectedDoc;
         const ext = filename.split('.').pop()?.toLowerCase() || '';
 
-        // Add tab in loading state
-        const newTab: OpenTab = { path: selectedDoc, filename, ext, content: '', loading: true };
-        setTabs(prev => [...prev, newTab]);
+        // Use functional updater to read latest tabs state (avoids stale closure in StrictMode)
+        let alreadyOpen = false;
+        setTabs(prev => {
+            if (prev.some(t => t.path === selectedDoc)) {
+                alreadyOpen = true;
+                return prev; // no change
+            }
+            const newTab: OpenTab = { path: selectedDoc, filename, ext, content: '', loading: true };
+            return [...prev, newTab];
+        });
         setActiveTab(selectedDoc);
 
-        // Load file content
-        loadFile(selectedDoc, ext).then(content => {
-            setTabs(prev => prev.map(t =>
-                t.path === selectedDoc ? { ...t, content, loading: false } : t
-            ));
-        });
+        if (!alreadyOpen) {
+            // Load file content
+            loadFile(selectedDoc, ext).then(content => {
+                setTabs(prev => prev.map(t =>
+                    t.path === selectedDoc ? { ...t, content, loading: false } : t
+                ));
+            });
+        }
     }, [selectedDoc]);
 
     const loadFile = useCallback(async (path: string, ext: string): Promise<string> => {
@@ -107,8 +110,8 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc }: Props) {
                     <div
                         key={tab.path}
                         className={`flex items-center gap-1.5 px-3 h-8 text-[11px] cursor-pointer shrink-0 transition-colors border-r border-white/[0.04] ${activeTab === tab.path
-                                ? 'bg-white/[0.06] text-white'
-                                : 'text-text-tertiary hover:text-text-secondary hover:bg-white/[0.03]'
+                            ? 'bg-white/[0.06] text-white'
+                            : 'text-text-tertiary hover:text-text-secondary hover:bg-white/[0.03]'
                             }`}
                         onClick={() => setActiveTab(tab.path)}
                         title={tab.path}

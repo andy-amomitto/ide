@@ -241,6 +241,8 @@ export default function App() {
                                 onSendMessage={(msg) => setPendingMessage(msg)}
                                 onChatReference={(ref) => setChatReference(ref)}
                                 clientName={workspace.client_name}
+                                framework={workspace.framework}
+                                engagementPath={workspace.engagement_path}
                             />
                         )}
                     </Panel>

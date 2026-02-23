@@ -196,7 +196,7 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
             </div>
 
             {/* Documents — VS Code-style file tree */}
-            <div className="border-t border-white/[0.06] flex flex-col">
+            <div className="border-t border-white/[0.06] flex flex-col flex-1 min-h-0 overflow-hidden">
                 {/* Toolbar row */}
                 <div className="flex items-center justify-between px-3 h-6">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">

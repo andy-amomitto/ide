@@ -178,11 +178,11 @@ export default function App() {
             )}
 
             {/* Main Content Area — Analyst view */}
-            <div className="flex-1 p-2 pt-0 overflow-hidden">
+            <div className="flex-1 overflow-hidden">
                 <Group orientation="horizontal" className="h-full">
                     {/* Left Sidebar — Skills + Outputs + Integrations */}
                     <Panel defaultSize="20%" minSize="16%" maxSize="35%">
-                        <div className="flex flex-col gap-[1px] h-full overflow-hidden">
+                        <div className="flex flex-col h-full overflow-hidden">
                             <SkillsPanel
                                 manifest={manifest}
                                 onRefresh={refreshManifest}

@@ -10,6 +10,7 @@ import DocumentCanvas from './components/DocumentCanvas';
 import type { ChatReference } from './components/DocumentViewer';
 import ChatPanel from './components/ChatPanel';
 import ManifestBar from './components/ManifestBar';
+import BrowserTab from './components/BrowserTab';
 
 // ─── Default Workspace ───────────────────────────────────────────────────────
 interface Workspace {
@@ -18,6 +19,7 @@ interface Workspace {
     framework: string;
     phase: string;
     engagement_path: string;
+    bookmarks?: Array<{ name: string; url: string }>;
 }
 
 const DEFAULT_WORKSPACE: Workspace = {
@@ -38,6 +40,7 @@ export default function App() {
     const [folderTree, setFolderTree] = useState<any[]>([]);
     const [contextBanner, setContextBanner] = useState<string | null>(null);
     const [chatReference, setChatReference] = useState<ChatReference | null>(null);
+    const [showBrowser, setShowBrowser] = useState(false);
 
     // Scan engagement folder on mount and workspace change
     useEffect(() => {
@@ -116,6 +119,7 @@ export default function App() {
                 framework: info.framework,
                 phase: info.phase,
                 engagement_path: info.engagement_path,
+                bookmarks: info.bookmarks,
             });
 
             // Clear current selections
@@ -151,6 +155,12 @@ export default function App() {
                 backendLive={backendLive}
                 onNotebookLM={() => window.electronAPI?.openExternal('https://notebooklm.google.com')}
                 onOpenWorkspacePicker={() => setPickerOpen(true)}
+                onToggleBrowser={() => {
+                    const next = !showBrowser;
+                    setShowBrowser(next);
+                    if (!next) window.electronAPI?.browserHideAll();
+                }}
+                showBrowser={showBrowser}
             />
 
             {/* Context generation banner */}
@@ -184,17 +194,24 @@ export default function App() {
                         </div>
                     </Panel>
                     <Separator className="resize-handle" />
-                    {/* Document Canvas — center */}
+                    {/* Center — Document Canvas or Browser */}
                     <Panel defaultSize="52%" minSize="30%">
-                        <DocumentCanvas
-                            selectedDoc={selectedDoc}
-                            onSelectDoc={setSelectedDoc}
-                            manifest={manifest}
-                            onRefresh={refreshManifest}
-                            onSendMessage={(msg) => setPendingMessage(msg)}
-                            onChatReference={(ref) => setChatReference(ref)}
-                            clientName={workspace.client_name}
-                        />
+                        {showBrowser ? (
+                            <BrowserTab
+                                tenantId={workspace.tenant_id}
+                                bookmarks={workspace.bookmarks || []}
+                            />
+                        ) : (
+                            <DocumentCanvas
+                                selectedDoc={selectedDoc}
+                                onSelectDoc={setSelectedDoc}
+                                manifest={manifest}
+                                onRefresh={refreshManifest}
+                                onSendMessage={(msg) => setPendingMessage(msg)}
+                                onChatReference={(ref) => setChatReference(ref)}
+                                clientName={workspace.client_name}
+                            />
+                        )}
                     </Panel>
                     <Separator className="resize-handle" />
                     {/* Chat Panel — right */}

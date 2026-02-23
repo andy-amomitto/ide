@@ -56,6 +56,7 @@ interface EngagementInfo {
   engagement_path: string
   has_client_context: boolean
   file_count: number
+  bookmarks?: Array<{ name: string; url: string }>
 }
 
 interface FileTreeNode {
@@ -142,6 +143,35 @@ function readEngagement(folderPath: string): EngagementInfo | null {
 
   const hasClientContext = existsSync(join(folderPath, 'CLIENT_CONTEXT.md'))
 
+  // Parse bookmarks from .amomitto/workspace.yaml if exists
+  let bookmarks: Array<{ name: string; url: string }> = []
+  const wsYaml = join(folderPath, '.amomitto', 'workspace.yaml')
+  if (existsSync(wsYaml)) {
+    try {
+      const wsContent = readFileSync(wsYaml, 'utf-8')
+      // Simple YAML parsing for bookmarks array
+      const bmMatch = wsContent.match(/bookmarks:\n((?:\s+-\s+.*\n?)*)/)
+      if (bmMatch) {
+        const lines = bmMatch[1].split('\n').filter(l => l.trim())
+        let current: any = null
+        for (const line of lines) {
+          const nameMatch = line.match(/name:\s*(.+)/)
+          const urlMatch = line.match(/url:\s*(.+)/)
+          if (nameMatch) { current = { name: nameMatch[1].trim() }; }
+          if (urlMatch && current) { current.url = urlMatch[1].trim(); bookmarks.push(current); current = null; }
+        }
+      }
+    } catch { /* skip yaml parse errors */ }
+  }
+  // Default bookmarks if none configured
+  if (bookmarks.length === 0) {
+    bookmarks = [
+      { name: 'Vanta', url: 'https://app.vanta.com' },
+      { name: 'AWS Console', url: 'https://console.aws.amazon.com' },
+      { name: 'Google Admin', url: 'https://admin.google.com' },
+    ]
+  }
+
   // Count files (non-hidden, top-level + one level deep)
   let fileCount = 0
   try {
@@ -169,6 +199,7 @@ function readEngagement(folderPath: string): EngagementInfo | null {
     engagement_path: folderPath,
     has_client_context: hasClientContext,
     file_count: fileCount,
+    bookmarks,
   }
 }
 
@@ -315,6 +346,10 @@ app.whenReady().then(async () => {
     if (!existsSync(folderPath)) return []
     return scanFolder(folderPath)
   })
+
+  // ─── Browser IPC ────────────────────────────────────────────────────
+  const { registerBrowserIPC } = await import('./browser-view')
+  registerBrowserIPC()
 
   // ─── File IPC ────────────────────────────────────────────────────────
 

@@ -10,6 +10,7 @@ interface EngagementInfo {
     engagement_path: string;
     has_client_context: boolean;
     file_count: number;
+    bookmarks?: Array<{ name: string; url: string }>;
 }
 
 interface RecentFolder {
@@ -39,6 +40,19 @@ interface ElectronAPI {
     writeTextFile: (filePath: string, content: string) => Promise<boolean>;
     renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
     scanEngagementFolder: (folderPath: string) => Promise<FileTreeNode[]>;
+
+    // Browser
+    browserNavigate: (tenantId: string, url: string) => Promise<void>;
+    browserBack: (tenantId: string) => Promise<void>;
+    browserForward: (tenantId: string) => Promise<void>;
+    browserRefresh: (tenantId: string) => Promise<void>;
+    browserGetUrl: (tenantId: string) => Promise<string>;
+    browserGetTitle: (tenantId: string) => Promise<string>;
+    browserShow: (tenantId: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
+    browserHide: (tenantId: string) => Promise<void>;
+    browserHideAll: () => Promise<void>;
+    browserClearSession: (tenantId: string) => Promise<void>;
+
     onToggleTerminal: (callback: () => void) => () => void;
 }
 

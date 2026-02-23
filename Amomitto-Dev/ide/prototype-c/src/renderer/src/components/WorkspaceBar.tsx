@@ -5,10 +5,12 @@ interface Props {
     backendLive: boolean;
     onNotebookLM: () => void;
     onOpenWorkspacePicker: () => void;
+    onToggleBrowser?: () => void;
+    showBrowser?: boolean;
 }
 
 export default function WorkspaceBar({
-    clientName, framework, phase, backendLive, onNotebookLM, onOpenWorkspacePicker
+    clientName, framework, phase, backendLive, onNotebookLM, onOpenWorkspacePicker, onToggleBrowser, showBrowser
 }: Props) {
     const phaseLabel = phase.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
@@ -45,6 +47,15 @@ export default function WorkspaceBar({
                     title="Open NotebookLM in browser"
                 >
                     NotebookLM ↗
+                </button>
+                <span className="text-text-tertiary text-[10px]">·</span>
+                <button
+                    onClick={onToggleBrowser}
+                    className={`text-[12px] transition-colors px-2 py-0.5 rounded-md ${showBrowser ? 'bg-accent/20 text-accent' : 'text-text-tertiary hover:text-white'
+                        }`}
+                    title={showBrowser ? 'Close browser' : 'Open browser'}
+                >
+                    🌐
                 </button>
             </div>
 

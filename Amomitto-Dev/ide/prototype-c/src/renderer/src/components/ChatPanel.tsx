@@ -68,11 +68,24 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     const scrollRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const [historyLoaded, setHistoryLoaded] = useState(false);
+    const [conversationId, setConversationId] = useState<string>(crypto.randomUUID());
+    const [conversationList, setConversationList] = useState<Array<{ conversation_id: string; preview: string; message_count: number; last_active: string }>>([]);
+    const [showConvDropdown, setShowConvDropdown] = useState(false);
 
-    // Load conversation history on mount
+    // Load conversation list
     useEffect(() => {
-        if (historyLoaded) return;
-        api.getConversations(tenantId).then(({ messages: stored }) => {
+        api.listConversations(tenantId).then(({ conversations }) => {
+            setConversationList(conversations || []);
+            // If there are existing conversations, load the most recent one
+            if (conversations?.length > 0 && !historyLoaded) {
+                setConversationId(conversations[0].conversation_id);
+            }
+        }).catch(() => { });
+    }, [tenantId]);
+
+    // Load conversation history when conversationId changes
+    useEffect(() => {
+        api.getConversations(tenantId, conversationId).then(({ messages: stored }) => {
             const restored: ChatMessage[] = stored.map(m => ({
                 id: m.id,
                 role: m.role,
@@ -90,7 +103,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             setMessages(restored);
             setHistoryLoaded(true);
         }).catch(() => setHistoryLoaded(true));
-    }, [tenantId, historyLoaded]);
+    }, [tenantId, conversationId]);
 
     // Auto-scroll on new messages
     useEffect(() => {
@@ -109,7 +122,6 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         if (pendingMessage && !sending) {
             setInput(pendingMessage);
             onPendingConsumed?.();
-            // Tiny delay to let input state settle then auto-send
             setTimeout(() => {
                 const fakeInput = pendingMessage;
                 setInput('');
@@ -121,7 +133,8 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 };
                 setMessages(prev => [...prev, userMsg]);
                 setSending(true);
-                api.chat(fakeInput, tenantId, thinkingEnabled).then(response => {
+                api.chat(fakeInput, tenantId, thinkingEnabled, conversationId).then(response => {
+                    if (response.conversation_id) setConversationId(response.conversation_id);
                     setMessages(prev => [...prev, {
                         id: crypto.randomUUID(),
                         role: 'assistant',
@@ -162,7 +175,8 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         setSending(true);
 
         try {
-            const response = await api.chat(text, tenantId, thinkingEnabled);
+            const response = await api.chat(text, tenantId, thinkingEnabled, conversationId);
+            if (response.conversation_id) setConversationId(response.conversation_id);
 
             const assistantMsg: ChatMessage = {
                 id: crypto.randomUUID(),
@@ -194,44 +208,34 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
 
     return (
         <div className="glass-panel h-full flex flex-col overflow-hidden min-h-0">
-            {/* Header with thinking toggle */}
+            {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
-                        Chat
-                    </span>
-                    <span className="text-[10px] text-text-tertiary font-mono">
-                        @grc
-                    </span>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">Chat</span>
+                    <span className="text-[10px] text-text-tertiary font-mono">@grc</span>
                 </div>
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={async () => {
-                            await api.clearConversations(tenantId);
-                            setMessages([]);
-                        }}
-                        className="text-[10px] text-text-tertiary hover:text-white transition-colors"
-                        title="New conversation — clears history"
-                    >
-                        + New
-                    </button>
-                    <button
-                        onClick={() => setTemplatesOpen(true)}
-                        className="text-[10px] text-text-tertiary hover:text-accent transition-colors"
-                        title="Prompt templates"
-                    >
-                        ⚡
-                    </button>
-                    <button
-                        onClick={() => setThinkingEnabled(!thinkingEnabled)}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium transition-all ${thinkingEnabled
-                            ? 'bg-accent/20 text-accent border border-accent/30'
-                            : 'bg-white/[0.04] text-text-tertiary border border-white/[0.06]'
-                            }`}
-                        title={thinkingEnabled ? 'Extended thinking ON — shows reasoning process' : 'Extended thinking OFF — faster responses'}
-                    >
-                        🧠 {thinkingEnabled ? 'ON' : 'OFF'}
-                    </button>
+                <div className="flex items-center gap-2 relative">
+                    <button onClick={() => { setConversationId(crypto.randomUUID()); setMessages([]); }}
+                        className="text-[10px] text-text-tertiary hover:text-white transition-colors" title="Start new conversation">+ New</button>
+                    <button onClick={() => setShowConvDropdown(!showConvDropdown)}
+                        className="text-[10px] text-text-tertiary hover:text-white transition-colors" title="Previous conversations">▾</button>
+                    {showConvDropdown && conversationList.length > 0 && (
+                        <div className="absolute top-full right-0 mt-1 w-[220px] py-1 rounded-lg shadow-xl z-50"
+                            style={{ background: 'rgba(30,30,30,0.98)', border: '1px solid rgba(255,255,255,0.12)', backdropFilter: 'blur(20px)' }}>
+                            {conversationList.map(conv => (
+                                <button key={conv.conversation_id}
+                                    onClick={() => { setConversationId(conv.conversation_id); setShowConvDropdown(false); }}
+                                    className={`w-full text-left px-3 py-1.5 text-[11px] hover:bg-white/[0.08] transition-colors ${conv.conversation_id === conversationId ? 'text-accent' : 'text-text-secondary'}`}>
+                                    <div className="truncate">{conv.preview || 'Empty conversation'}</div>
+                                    <div className="text-[9px] text-text-tertiary">{conv.message_count} msgs · {new Date(conv.last_active).toLocaleDateString()}</div>
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <button onClick={() => setTemplatesOpen(true)} className="text-[10px] text-text-tertiary hover:text-accent transition-colors" title="Prompt templates">⚡</button>
+                    <button onClick={() => setThinkingEnabled(!thinkingEnabled)}
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium transition-all ${thinkingEnabled ? 'bg-accent/20 text-accent border border-accent/30' : 'bg-white/[0.04] text-text-tertiary border border-white/[0.06]'}`}
+                        title={thinkingEnabled ? 'Extended thinking ON' : 'Extended thinking OFF'}>🧠 {thinkingEnabled ? 'ON' : 'OFF'}</button>
                 </div>
             </div>
 
@@ -240,66 +244,35 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 {messages.length === 0 && (
                     <div className="flex flex-col items-center justify-center h-full gap-3 opacity-40">
                         <span className="text-[13px] text-text-tertiary text-center leading-relaxed">
-                            Ask about GRC, compliance, or audit.
-                            <br />
+                            Ask about GRC, compliance, or audit.<br />
                             <span className="text-[11px]">Load skills first for grounded responses.</span>
                         </span>
                     </div>
                 )}
-
                 {messages.map(msg => (
                     <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                        <div className={`max-w-[90%] ${msg.role === 'user'
-                            ? 'bg-accent/20 border border-accent/30 rounded-2xl rounded-br-md px-4 py-2.5'
-                            : 'glass-card px-4 py-3'
-                            }`}>
-                            {/* Thinking block — collapsible, above response */}
-                            {msg.thinking && (
-                                <ThinkingBlock
-                                    thinking={msg.thinking}
-                                    latencyMs={msg.latencyMs}
-                                />
-                            )}
-
+                        <div className={`max-w-[90%] ${msg.role === 'user' ? 'bg-accent/20 border border-accent/30 rounded-2xl rounded-br-md px-4 py-2.5' : 'glass-card px-4 py-3'}`}>
+                            {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} />}
                             {msg.role === 'assistant' ? (
                                 <div className="prose-glass text-[13px]">
                                     {parseFileBlocks(msg.content).map((block, i) =>
                                         block.type === 'text' ? (
-                                            <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>
-                                                {block.text}
-                                            </ReactMarkdown>
+                                            <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
                                         ) : (
-                                            <SaveCard
-                                                key={i}
-                                                filename={block.filename}
-                                                content={block.content}
-                                                tenantId={tenantId}
-                                                engagementPath={engagementPath || ''}
-                                            />
+                                            <SaveCard key={i} filename={block.filename} content={block.content} tenantId={tenantId} engagementPath={engagementPath || ''} />
                                         )
                                     )}
                                 </div>
                             ) : (
                                 <p className="text-[13px] text-white">{msg.content}</p>
                             )}
-
-                            {/* Sources accordion */}
-                            {msg.sources && msg.sources.length > 0 && (
-                                <SourcesAccordion sources={msg.sources} />
-                            )}
-
-                            {/* Context metadata */}
+                            {msg.sources && msg.sources.length > 0 && <SourcesAccordion sources={msg.sources} />}
                             {msg.context && (
                                 <div className="mt-2 pt-2 border-t border-white/[0.06]">
                                     <p className="text-[10px] text-text-tertiary">
-                                        {msg.context.skills_used.length > 0
-                                            ? msg.context.skills_used.join(', ')
-                                            : 'no skills'
-                                        }
-                                        {' · '}
-                                        {msg.context.total_context_tokens.toLocaleString()} tokens
-                                        {' · '}
-                                        {msg.context.chunks_retrieved} chunks
+                                        {msg.context.skills_used.length > 0 ? msg.context.skills_used.join(', ') : 'no skills'}
+                                        {' · '}{msg.context.total_context_tokens.toLocaleString()} tokens
+                                        {' · '}{msg.context.chunks_retrieved} chunks
                                         {msg.latencyMs ? ` · ${(msg.latencyMs / 1000).toFixed(1)}s` : ''}
                                     </p>
                                 </div>
@@ -307,7 +280,6 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                         </div>
                     </div>
                 ))}
-
                 {sending && (
                     <div className="flex justify-start">
                         <div className="glass-card px-4 py-3">
@@ -317,52 +289,32 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                                     <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '150ms' }} />
                                     <span className="w-1.5 h-1.5 rounded-full bg-accent/60 animate-bounce" style={{ animationDelay: '300ms' }} />
                                 </div>
-                                <span className="text-[11px] text-text-tertiary">
-                                    {thinkingEnabled ? 'Thinking...' : 'Generating...'}
-                                </span>
+                                <span className="text-[11px] text-text-tertiary">{thinkingEnabled ? 'Thinking...' : 'Generating...'}</span>
                             </div>
                         </div>
                     </div>
                 )}
             </div>
 
-            {/* Activity Log — collapsible pipeline events */}
+            {/* Activity Log */}
             <ActivityLog />
 
             {/* Input Bar */}
             <div className="px-3 pb-3">
                 <div className="flex items-center gap-2">
-                    <input
-                        ref={inputRef}
-                        type="text"
-                        value={input}
-                        onChange={e => setInput(e.target.value)}
+                    <input ref={inputRef} type="text" value={input} onChange={e => setInput(e.target.value)}
                         onKeyDown={e => e.key === 'Enter' && sendMessage()}
                         placeholder="Ask about GRC, compliance, audit..."
-                        className="glass-input flex-1 px-4 py-2.5 text-[13px]"
-                        disabled={sending}
-                    />
-                    <button
-                        onClick={sendMessage}
-                        disabled={sending || !input.trim()}
-                        className="glass-button px-4 py-2.5 text-[13px] disabled:opacity-30 shrink-0"
-                    >
-                        ↑
-                    </button>
+                        className="glass-input flex-1 px-4 py-2.5 text-[13px]" disabled={sending} />
+                    <button onClick={sendMessage} disabled={sending || !input.trim()}
+                        className="glass-button px-4 py-2.5 text-[13px] disabled:opacity-30 shrink-0">↑</button>
                 </div>
             </div>
 
             {/* Prompt Templates Modal */}
-            <PromptTemplates
-                open={templatesOpen}
-                onClose={() => setTemplatesOpen(false)}
-                onSelectTemplate={(prompt) => {
-                    setInput(prompt);
-                    onRefresh(); // refresh manifest after skills are loaded
-                }}
-                framework={framework}
-                clientName={clientName}
-            />
+            <PromptTemplates open={templatesOpen} onClose={() => setTemplatesOpen(false)}
+                onSelectTemplate={(prompt) => { setInput(prompt); onRefresh(); }}
+                framework={framework} clientName={clientName} />
         </div>
     );
 }

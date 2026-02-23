@@ -94,18 +94,19 @@ export const api = {
         return res.json();
     },
 
-    async chat(message: string, tenantId: string, thinking?: boolean): Promise<ChatResponse> {
+    async chat(message: string, tenantId: string, thinking?: boolean, conversationId?: string): Promise<ChatResponse & { conversation_id?: string }> {
         const res = await fetch(`${API_BASE}/chat`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message, tenant_id: tenantId, thinking }),
+            body: JSON.stringify({ message, tenant_id: tenantId, conversation_id: conversationId, thinking }),
         });
         return res.json();
     },
 
-    async getConversations(tenantId: string, limit = 50): Promise<{
+    async getConversations(tenantId: string, conversationId?: string, limit = 50): Promise<{
         messages: Array<{
             id: string;
+            conversation_id: string;
             role: 'user' | 'assistant';
             content: string;
             thinking: string | null;
@@ -116,7 +117,23 @@ export const api = {
             created_at: string;
         }>
     }> {
-        const res = await fetch(`${API_BASE}/conversations/${tenantId}?limit=${limit}`);
+        const params = new URLSearchParams({ limit: String(limit) });
+        if (conversationId) params.set('conversation_id', conversationId);
+        const res = await fetch(`${API_BASE}/conversations/${tenantId}?${params}`);
+        return res.json();
+    },
+
+    async listConversations(tenantId: string): Promise<{
+        conversations: Array<{
+            conversation_id: string;
+            tenant_id: string;
+            message_count: number;
+            first_message: string;
+            last_active: string;
+            preview: string;
+        }>
+    }> {
+        const res = await fetch(`${API_BASE}/conversations/${tenantId}/list`);
         return res.json();
     },
 

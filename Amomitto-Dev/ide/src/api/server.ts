@@ -21,7 +21,7 @@ import { routeTask, clearRoutingCache } from '../skills/router.js';
 import { healthCheck as qdrantHealth } from '../db/qdrant.js';
 import { healthCheck as pgHealth } from '../db/postgres.js';
 import { getProviderStatus } from '../router/model-router.js';
-import { ensureConversationTable, saveMessage, getHistory, clearHistory } from '../db/conversations.js';
+import { ensureConversationTable, saveMessage, getHistory, clearHistory, listConversations } from '../db/conversations.js';
 import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js';
 import { saveFile } from './files.js';
 import { generateContext } from './workspace.js';
@@ -206,9 +206,10 @@ app.delete('/context/docs', async (request) => {
 import { pipelineEvents, type PipelineEvent } from './events.js';
 
 app.post('/chat', async (request) => {
-    const { message, tenant_id, framework, history, thinking } = request.body as {
+    const { message, tenant_id, conversation_id, framework, history, thinking } = request.body as {
         message: string;
         tenant_id?: string;
+        conversation_id?: string;
         framework?: string;
         history?: Array<{ role: 'user' | 'assistant'; content: string }>;
         thinking?: boolean;
@@ -226,9 +227,10 @@ app.post('/chat', async (request) => {
     pipelineEvents.emit_event({ type: 'info', step: 'embed', message: thinking ? 'Thinking... (budget: 10k tokens)' : 'Embedding message...' });
 
     const tenantId = tenant_id || 'firmscribe';
+    const conversationId = conversation_id || crypto.randomUUID();
 
     // Save user message to DB
-    await saveMessage({ tenantId, role: 'user', content: message });
+    await saveMessage({ tenantId, conversationId, role: 'user', content: message });
 
     const response = await chat({
         message,
@@ -248,6 +250,7 @@ app.post('/chat', async (request) => {
     // Save assistant response to DB
     await saveMessage({
         tenantId,
+        conversationId,
         role: 'assistant',
         content: response.reply,
         thinking: response.thinking,
@@ -257,16 +260,22 @@ app.post('/chat', async (request) => {
         latencyMs: response.latencyMs,
     });
 
-    return response;
+    return { ...response, conversation_id: conversationId };
 });
 
 // ─── Conversation History ───────────────────────────────────────────────────
 
 app.get('/conversations/:tenant_id', async (request) => {
     const { tenant_id } = request.params as { tenant_id: string };
-    const { limit } = request.query as { limit?: string };
-    const messages = await getHistory(tenant_id, limit ? parseInt(limit) : 50);
+    const { limit, conversation_id } = request.query as { limit?: string; conversation_id?: string };
+    const messages = await getHistory(tenant_id, conversation_id, limit ? parseInt(limit) : 50);
     return { messages };
+});
+
+app.get('/conversations/:tenant_id/list', async (request) => {
+    const { tenant_id } = request.params as { tenant_id: string };
+    const conversations = await listConversations(tenant_id);
+    return { conversations };
 });
 
 app.delete('/conversations/:tenant_id', async (request) => {

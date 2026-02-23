@@ -1,13 +1,106 @@
 import { useState, useEffect } from 'react';
 import { api, type Manifest, type Skill } from '../api';
 
+interface FileTreeNode {
+    name: string;
+    path: string;
+    type: 'file' | 'directory';
+    children?: FileTreeNode[];
+}
+
 interface Props {
     manifest: Manifest | null;
     onRefresh: () => void;
     onSelectDoc: (doc: string) => void;
+    folderTree?: FileTreeNode[];
 }
 
-export default function SkillsPanel({ manifest, onRefresh, onSelectDoc }: Props) {
+// ─── File Tree Node ──────────────────────────────────────────────────────────
+
+function getFileColor(name: string): string {
+    const ext = name.split('.').pop()?.toLowerCase() || '';
+    if (ext === 'pdf') return '#f87171';
+    if (ext === 'md') return '#60a5fa';
+    if (ext === 'docx') return '#3b82f6';
+    if (ext === 'xlsx' || ext === 'csv') return '#4ade80';
+    if (ext === 'txt') return '#9ca3af';
+    if (['tf', 'ts', 'js', 'py', 'sh'].includes(ext)) return '#a78bfa';
+    if (['yaml', 'yml', 'json'].includes(ext)) return '#fbbf24';
+    return '#6b7280';
+}
+
+function FolderTreeView({ nodes, depth, selectedFile, onSelect }: {
+    nodes: FileTreeNode[];
+    depth: number;
+    selectedFile: string | null;
+    onSelect: (path: string) => void;
+}) {
+    const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+    return (
+        <>
+            {nodes.map(node => {
+                if (node.type === 'directory') {
+                    const isOpen = expanded[node.path] ?? (depth === 0); // auto-expand top level
+                    return (
+                        <div key={node.path}>
+                            <div
+                                className="flex items-center h-[22px] cursor-pointer hover:bg-white/[0.06] transition-colors"
+                                style={{ paddingLeft: `${8 + depth * 14}px` }}
+                                onClick={() => setExpanded(prev => ({ ...prev, [node.path]: !isOpen }))}
+                            >
+                                <span className="text-[10px] text-text-tertiary mr-1.5 w-3 text-center">
+                                    {isOpen ? '▾' : '▸'}
+                                </span>
+                                <span className="text-[10px] opacity-50 mr-1.5">📁</span>
+                                <span className="text-[11px] text-text-secondary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
+                                    {node.name}
+                                </span>
+                            </div>
+                            {isOpen && node.children && (
+                                <FolderTreeView
+                                    nodes={node.children}
+                                    depth={depth + 1}
+                                    selectedFile={selectedFile}
+                                    onSelect={onSelect}
+                                />
+                            )}
+                        </div>
+                    );
+                }
+
+                const isSelected = selectedFile === node.path;
+                return (
+                    <div
+                        key={node.path}
+                        className="flex items-center h-[22px] cursor-pointer transition-colors"
+                        style={{
+                            paddingLeft: `${8 + depth * 14 + 16}px`,
+                            background: isSelected ? 'rgba(74, 158, 255, 0.15)' : undefined,
+                            borderLeft: isSelected ? '2px solid #4a9eff' : '2px solid transparent',
+                        }}
+                        onMouseEnter={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : 'rgba(255,255,255,0.06)')}
+                        onMouseLeave={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : '')}
+                        onClick={() => onSelect(node.path)}
+                        title={node.path}
+                    >
+                        <span
+                            className="w-2 h-2 rounded-full shrink-0 mr-2"
+                            style={{ background: getFileColor(node.name) }}
+                        />
+                        <span className="text-[11px] text-text-primary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
+                            {node.name}
+                        </span>
+                    </div>
+                );
+            })}
+        </>
+    );
+}
+
+// ─── Skills Panel ────────────────────────────────────────────────────────────
+
+export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTree }: Props) {
     const [skills, setSkills] = useState<Skill[]>([]);
     const [showPicker, setShowPicker] = useState(false);
     const [search, setSearch] = useState('');
@@ -141,63 +234,52 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc }: Props)
                     onDrop={handleDrop}
                     onClick={() => setContextMenu(null)}
                 >
-                    {(!manifest?.docs_in_scope || manifest.docs_in_scope.length === 0) && (
-                        <p className="text-[10px] text-text-tertiary italic py-3 text-center font-mono">
-                            {dragOver ? 'Drop to add' : 'Drop files or click +'}
-                        </p>
+                    {/* Folder tree from engagement scan */}
+                    {folderTree && folderTree.length > 0 ? (
+                        <FolderTreeView
+                            nodes={folderTree}
+                            depth={0}
+                            selectedFile={selectedFile}
+                            onSelect={(path) => {
+                                setSelectedFile(path);
+                                onSelectDoc(path);
+                            }}
+                        />
+                    ) : (
+                        <>
+                            {(!manifest?.docs_in_scope || manifest.docs_in_scope.length === 0) && (
+                                <p className="text-[10px] text-text-tertiary italic py-3 text-center font-mono">
+                                    {dragOver ? 'Drop to add' : 'Drop files or click +'}
+                                </p>
+                            )}
+                            {manifest?.docs_in_scope?.map(doc => {
+                                const filename = doc.split('/').pop() || doc;
+                                const isSelected = selectedFile === doc;
+                                return (
+                                    <div
+                                        key={doc}
+                                        className="flex items-center h-[22px] px-3 cursor-pointer transition-colors"
+                                        style={{
+                                            background: isSelected ? 'rgba(74, 158, 255, 0.15)' : undefined,
+                                            borderLeft: isSelected ? '2px solid #4a9eff' : '2px solid transparent',
+                                        }}
+                                        onMouseEnter={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : 'rgba(255,255,255,0.06)')}
+                                        onMouseLeave={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : '')}
+                                        onClick={() => {
+                                            setSelectedFile(doc);
+                                            onSelectDoc(doc);
+                                        }}
+                                        title={doc}
+                                    >
+                                        <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: getFileColor(filename) }} />
+                                        <span className="text-[11px] text-text-primary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
+                                            {filename}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </>
                     )}
-                    {manifest?.docs_in_scope?.map(doc => {
-                        const filename = doc.split('/').pop() || doc;
-                        const ext = filename.split('.').pop()?.toLowerCase() || '';
-                        const isSelected = selectedFile === doc;
-
-                        // Color-coded type dot
-                        const dotColor =
-                            ext === 'pdf' ? '#f87171' :
-                                ext === 'md' ? '#60a5fa' :
-                                    ext === 'docx' ? '#3b82f6' :
-                                        ext === 'xlsx' || ext === 'csv' ? '#4ade80' :
-                                            ext === 'txt' ? '#9ca3af' :
-                                                ext === 'tf' || ext === 'ts' || ext === 'js' || ext === 'py' ? '#a78bfa' :
-                                                    ext === 'yaml' || ext === 'yml' || ext === 'json' ? '#fbbf24' :
-                                                        '#6b7280';
-
-                        return (
-                            <div
-                                key={doc}
-                                className="flex items-center h-[22px] px-3 cursor-pointer transition-colors"
-                                style={{
-                                    background: isSelected
-                                        ? 'rgba(74, 158, 255, 0.15)'
-                                        : undefined,
-                                    borderLeft: isSelected
-                                        ? '2px solid #4a9eff'
-                                        : '2px solid transparent',
-                                }}
-                                onMouseEnter={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : 'rgba(255,255,255,0.06)')}
-                                onMouseLeave={e => (e.currentTarget.style.background = isSelected ? 'rgba(74,158,255,0.15)' : '')}
-                                onClick={() => {
-                                    setSelectedFile(doc);
-                                    onSelectDoc(doc);
-                                }}
-                                onContextMenu={e => {
-                                    e.preventDefault();
-                                    setSelectedFile(doc);
-                                    setContextMenu({ x: e.clientX, y: e.clientY, doc });
-                                }}
-                                title={doc}
-                            >
-                                {/* Color-coded type dot */}
-                                <span
-                                    className="w-2 h-2 rounded-full shrink-0 mr-2"
-                                    style={{ background: dotColor }}
-                                />
-                                <span className="text-[11px] text-text-primary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
-                                    {filename}
-                                </span>
-                            </div>
-                        );
-                    })}
                 </div>
             </div>
 

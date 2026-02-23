@@ -58,10 +58,51 @@ interface EngagementInfo {
   file_count: number
 }
 
+interface FileTreeNode {
+  name: string
+  path: string
+  type: 'file' | 'directory'
+  children?: FileTreeNode[]
+}
+
+function deriveClientName(folderPath: string): string {
+  const folderName = folderPath.split('/').pop() || 'Unknown'
+  return folderName
+    .replace(/-engagement$/, '')
+    .replace(/-/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase())
+}
+
+function scanFolder(dirPath: string, maxDepth = 4, depth = 0): FileTreeNode[] {
+  if (depth >= maxDepth) return []
+  try {
+    const entries = readdirSync(dirPath).filter(e => !e.startsWith('.')).sort()
+    const nodes: FileTreeNode[] = []
+    // Directories first, then files
+    const dirs: string[] = []
+    const files: string[] = []
+    for (const entry of entries) {
+      const full = join(dirPath, entry)
+      try {
+        if (statSync(full).isDirectory()) dirs.push(entry)
+        else files.push(entry)
+      } catch { /* skip */ }
+    }
+    for (const d of dirs) {
+      const full = join(dirPath, d)
+      nodes.push({ name: d, path: full, type: 'directory', children: scanFolder(full, maxDepth, depth + 1) })
+    }
+    for (const f of files) {
+      nodes.push({ name: f, path: join(dirPath, f), type: 'file' })
+    }
+    return nodes
+  } catch { return [] }
+}
+
 function readEngagement(folderPath: string): EngagementInfo | null {
   if (!existsSync(folderPath)) return null
 
-  let clientName = folderPath.split('/').pop()?.replace(/-engagement$/, '') || 'Unknown'
+  let clientName = deriveClientName(folderPath)
   let framework = 'soc2'
   let phase = 'active'
 
@@ -72,7 +113,13 @@ function readEngagement(folderPath: string): EngagementInfo | null {
       const content = readFileSync(engPath, 'utf-8')
       // Extract from "# Engagement Tracking: ClientName"
       const titleMatch = content.match(/^#\s+Engagement\s+Tracking:\s+(.+)$/m)
-      if (titleMatch) clientName = titleMatch[1].trim()
+      if (titleMatch) {
+        const parsed = titleMatch[1].trim()
+        // Fall back to folder-derived name if placeholder
+        if (parsed && parsed !== '[CLIENT NAME]' && !parsed.startsWith('[')) {
+          clientName = parsed
+        }
+      }
 
       // Detect framework from content
       const lower = content.toLowerCase()
@@ -242,6 +289,11 @@ app.whenReady().then(async () => {
       if (existsSync(filePath)) return readFileSync(filePath, 'utf-8')
     } catch { /* read error */ }
     return null
+  })
+
+  ipcMain.handle('scanEngagementFolder', (_e, folderPath: string) => {
+    if (!existsSync(folderPath)) return []
+    return scanFolder(folderPath)
   })
 
   // ─── File IPC ────────────────────────────────────────────────────────

@@ -34,6 +34,16 @@ export default function App() {
     const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
     const [pendingMessage, setPendingMessage] = useState<string | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
+    const [folderTree, setFolderTree] = useState<any[]>([]);
+
+    // Scan engagement folder on mount and workspace change
+    useEffect(() => {
+        if (workspace.engagement_path) {
+            window.electronAPI?.scanEngagementFolder(workspace.engagement_path)
+                .then(tree => setFolderTree(tree || []))
+                .catch(() => setFolderTree([]));
+        }
+    }, [workspace.engagement_path]);
 
     // Independent health check — does NOT depend on manifest
     const checkHealth = useCallback(async () => {
@@ -150,6 +160,7 @@ export default function App() {
                                 manifest={manifest}
                                 onRefresh={refreshManifest}
                                 onSelectDoc={setSelectedDoc}
+                                folderTree={folderTree}
                             />
                             <OutputsPanel
                                 tenantId={workspace.tenant_id}

@@ -19,6 +19,13 @@ interface RecentFolder {
     last_opened: string;
 }
 
+interface FileTreeNode {
+    name: string;
+    path: string;
+    type: 'file' | 'directory';
+    children?: FileTreeNode[];
+}
+
 interface ElectronAPI {
     openFileDialog: () => Promise<string[]>;
     openFile: (path: string) => Promise<ArrayBuffer>;
@@ -29,6 +36,7 @@ interface ElectronAPI {
     getRecents: () => Promise<RecentFolder[]>;
     saveRecent: (entry: RecentFolder) => Promise<RecentFolder[]>;
     readTextFile: (filePath: string) => Promise<string | null>;
+    scanEngagementFolder: (folderPath: string) => Promise<FileTreeNode[]>;
     onToggleTerminal: (callback: () => void) => () => void;
 }
 

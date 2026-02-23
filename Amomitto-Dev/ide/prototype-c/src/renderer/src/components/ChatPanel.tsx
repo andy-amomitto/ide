@@ -481,32 +481,25 @@ function ThinkingBlock({ thinking, latencyMs }: { thinking: string; latencyMs?: 
     const [open, setOpen] = useState(false);
     const duration = latencyMs ? `${(latencyMs / 1000).toFixed(1)}s` : '';
 
-    // Parse thinking into steps for Cursor-style display
-    const steps = useMemo(() => {
-        const lines = thinking.split('\n').filter(l => l.trim());
-        return lines.slice(0, 6); // Show up to 6 thinking steps
-    }, [thinking]);
-
     return (
         <div className="mb-2 pb-2 border-b border-white/[0.04]">
             <button
                 onClick={() => setOpen(!open)}
-                className="flex items-center gap-1.5 text-[9px] text-text-tertiary hover:text-text-secondary transition-colors w-full"
+                className="flex items-center gap-1.5 text-[10px] text-text-tertiary hover:text-text-secondary transition-colors w-full py-0.5"
             >
-                <span className={`transition-transform duration-200 text-[8px] ${open ? 'rotate-90' : ''}`}>▸</span>
+                <span className={`transition-transform duration-200 text-[9px] ${open ? 'rotate-90' : ''}`}>▸</span>
                 <span>Thought for {duration || '...'}</span>
             </button>
             {open && (
-                <div className="mt-1.5 space-y-0.5">
-                    {steps.map((step, i) => (
-                        <div key={i} className="flex items-start gap-1.5 text-[10px] text-text-tertiary leading-snug">
-                            <span className="text-text-tertiary/40 shrink-0 mt-0.5">│</span>
-                            <span className="break-words">{step}</span>
-                        </div>
-                    ))}
-                    {thinking.split('\n').filter(l => l.trim()).length > 6 && (
-                        <div className="text-[9px] text-text-tertiary/40 pl-4">...{thinking.split('\n').filter(l => l.trim()).length - 6} more lines</div>
-                    )}
+                <div
+                    className="mt-1.5 px-3 py-2 text-[10px] text-text-tertiary leading-relaxed overflow-y-auto max-h-52 whitespace-pre-wrap break-words"
+                    style={{
+                        background: 'rgba(255, 255, 255, 0.02)',
+                        borderLeft: '2px solid rgba(255, 255, 255, 0.06)',
+                        fontFamily: "'SF Mono', Menlo, monospace",
+                    }}
+                >
+                    {thinking}
                 </div>
             )}
         </div>

@@ -147,75 +147,26 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
             .catch(() => { });
     }, [engagementPath]);
 
-    // Build dynamic quick actions from skills
+    // Build dynamic quick actions directly from available skills
     const quickActions = useMemo(() => {
-        const actions: Array<{ label: string; icon: string; description: string; action: () => void }> = [];
+        // Each skill becomes a quick action — no hardcoded matching
+        const actions = skills.map(skill => ({
+            label: skill.name,
+            icon: '⚡',
+            description: skill.description || skill.id,
+            action: async () => {
+                await api.loadSkill(skill.id);
+                onRefresh();
+                onSendMessage?.(`I've loaded the "${skill.name}" skill. ${skill.description ? skill.description + '.' : ''} How can I help ${clientName} with this?`);
+            },
+        }));
 
-        // Find skills and create contextual actions
-        const gapSkill = skills.find(s => s.id.includes('gap') || s.name.toLowerCase().includes('gap'));
-        const policySkill = skills.find(s => s.id.includes('policy') || s.name.toLowerCase().includes('policy'));
-        const evidenceSkill = skills.find(s => s.id.includes('evidence') || s.name.toLowerCase().includes('evidence'));
-        const reconcileSkill = skills.find(s => s.id.includes('reconcile') || s.name.toLowerCase().includes('reconcile'));
-
-        if (gapSkill) {
-            actions.push({
-                label: 'Gap Assessment',
-                icon: '🔍',
-                description: 'Assess controls against framework',
-                action: async () => {
-                    await api.loadSkill(gapSkill.id);
-                    onRefresh();
-                    const today = new Date().toISOString().split('T')[0];
-                    onSendMessage?.(`Run a ${framework.toUpperCase()} gap assessment for ${clientName}. Read the engagement files, identify covered and uncovered controls, and save as gap-analysis-${today}.md`);
-                },
-            });
-        }
-
-        if (policySkill) {
-            actions.push({
-                label: 'Draft Policy',
-                icon: '📝',
-                description: 'Generate compliance policy',
-                action: async () => {
-                    await api.loadSkill(policySkill.id);
-                    onRefresh();
-                    onSendMessage?.(`What policy should I draft for ${clientName}? I have templates for: Access Control, Information Security, Acceptable Use, Vendor Management, Incident Response, Change Management, Data Classification.`);
-                },
-            });
-        }
-
-        if (evidenceSkill) {
-            actions.push({
-                label: 'Evidence Review',
-                icon: '📋',
-                description: 'Review uploaded evidence',
-                action: async () => {
-                    await api.loadSkill(evidenceSkill.id);
-                    onRefresh();
-                    onSendMessage?.(`Review the evidence in the engagement folder for ${clientName}. List what's present, identify gaps, and suggest what additional evidence is needed for ${framework.toUpperCase()} compliance.`);
-                },
-            });
-        }
-
-        if (reconcileSkill) {
-            actions.push({
-                label: 'Reconcile SOW',
-                icon: '⚖️',
-                description: 'Compare deliverables to SOW',
-                action: async () => {
-                    await api.loadSkill(reconcileSkill.id);
-                    onRefresh();
-                    onSendMessage?.(`Start a SOW reconciliation for ${clientName}. Read the contracts/ folder and compare deliverables against the statement of work.`);
-                },
-            });
-        }
-
-        // Always available: Ask Agent
+        // Always available: Ask Agent (no skill required)
         actions.push({
             label: 'Ask Agent',
             icon: '💬',
-            description: 'Open-ended question',
-            action: () => {
+            description: 'Open-ended compliance question',
+            action: async () => {
                 onSendMessage?.(`Analyze my engagement folder and tell me: what's the current state of ${clientName}'s ${framework.toUpperCase()} readiness? What are the top 3 things I should work on today?`);
             },
         });

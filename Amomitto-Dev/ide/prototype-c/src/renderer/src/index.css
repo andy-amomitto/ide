@@ -338,3 +338,123 @@ body {
 .resize-handle[data-resize-handle-active] {
   background: rgba(255, 255, 255, 0.2);
 }
+
+/* ─── Code Viewer (IDE-style) ─────────────────────────────────── */
+
+.code-viewer {
+  font-family: 'SF Mono', Menlo, Monaco, 'Cascadia Code', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.code-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.code-line:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.code-gutter {
+  color: rgba(255, 255, 255, 0.18);
+  text-align: right;
+  padding: 0 16px 0 20px;
+  user-select: none;
+  white-space: nowrap;
+  vertical-align: top;
+  width: 1px;
+  font-size: 12px;
+}
+
+.code-content {
+  padding: 0 20px 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+/* Floating "Chat" button on text selection */
+.floating-chat-btn {
+  position: absolute;
+  z-index: 50;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: white;
+  background: rgba(74, 158, 255, 0.9);
+  border: 1px solid rgba(74, 158, 255, 0.5);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.floating-chat-btn:hover {
+  background: rgba(74, 158, 255, 1);
+  transform: translateY(-1px);
+}
+
+/* ─── Prism Dark Theme (Glass) ────────────────────────────────── */
+
+.token.comment,
+.token.prolog,
+.token.doctype,
+.token.cdata {
+  color: rgba(255, 255, 255, 0.28);
+  font-style: italic;
+}
+
+.token.punctuation {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.token.property,
+.token.tag,
+.token.boolean,
+.token.number,
+.token.constant,
+.token.symbol {
+  color: #f78c6c;
+}
+
+.token.selector,
+.token.attr-name,
+.token.string,
+.token.char,
+.token.builtin {
+  color: #c3e88d;
+}
+
+.token.operator,
+.token.entity,
+.token.url {
+  color: #89ddff;
+}
+
+.token.atrule,
+.token.attr-value,
+.token.keyword {
+  color: #c792ea;
+}
+
+.token.function,
+.token.class-name {
+  color: #82aaff;
+}
+
+.token.regex,
+.token.important,
+.token.variable {
+  color: #f07178;
+}
+
+.token.important,
+.token.bold {
+  font-weight: bold;
+}
+
+.token.italic {
+  font-style: italic;
+}

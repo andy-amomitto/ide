@@ -206,13 +206,14 @@ app.delete('/context/docs', async (request) => {
 import { pipelineEvents, type PipelineEvent } from './events.js';
 
 app.post('/chat', async (request) => {
-    const { message, tenant_id, conversation_id, framework, history, thinking } = request.body as {
+    const { message, tenant_id, conversation_id, framework, history, thinking, attached_files } = request.body as {
         message: string;
         tenant_id?: string;
         conversation_id?: string;
         framework?: string;
         history?: Array<{ role: 'user' | 'assistant'; content: string }>;
         thinking?: boolean;
+        attached_files?: Array<{ path: string; content: string }>;
     };
 
     if (!message) {
@@ -229,11 +230,19 @@ app.post('/chat', async (request) => {
     const tenantId = tenant_id || 'firmscribe';
     const conversationId = conversation_id || crypto.randomUUID();
 
+    // Build augmented message with attached file context
+    let augmentedMessage = message;
+    if (attached_files && attached_files.length > 0) {
+        const fileContext = attached_files.map(f => `<file path="${f.path}">\n${f.content}\n</file>`).join('\n\n');
+        augmentedMessage = `${fileContext}\n\n${message}`;
+        pipelineEvents.emit_event({ type: 'info', step: 'context', message: `${attached_files.length} file(s) attached as context` });
+    }
+
     // Save user message to DB
     await saveMessage({ tenantId, conversationId, role: 'user', content: message });
 
     const response = await chat({
-        message,
+        message: augmentedMessage,
         tenantId,
         framework,
         history,

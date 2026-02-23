@@ -7,6 +7,7 @@ import SkillsPanel from './components/SkillsPanel';
 import IntegrationsPanel from './components/IntegrationsPanel';
 import OutputsPanel from './components/OutputsPanel';
 import DocumentCanvas from './components/DocumentCanvas';
+import type { ChatReference } from './components/DocumentViewer';
 import ChatPanel from './components/ChatPanel';
 import ManifestBar from './components/ManifestBar';
 
@@ -36,6 +37,7 @@ export default function App() {
     const [pickerOpen, setPickerOpen] = useState(false);
     const [folderTree, setFolderTree] = useState<any[]>([]);
     const [contextBanner, setContextBanner] = useState<string | null>(null);
+    const [chatReference, setChatReference] = useState<ChatReference | null>(null);
 
     // Scan engagement folder on mount and workspace change
     useEffect(() => {
@@ -193,6 +195,7 @@ export default function App() {
                             manifest={manifest}
                             onRefresh={refreshManifest}
                             onSendMessage={(msg) => setPendingMessage(msg)}
+                            onChatReference={(ref) => setChatReference(ref)}
                             clientName={workspace.client_name}
                         />
                     </Panel>
@@ -208,6 +211,9 @@ export default function App() {
                             engagementPath={workspace.engagement_path}
                             pendingMessage={pendingMessage}
                             onPendingConsumed={() => setPendingMessage(null)}
+                            chatReference={chatReference}
+                            onChatReferenceConsumed={() => setChatReference(null)}
+                            folderTree={folderTree}
                         />
                     </Panel>
                 </Group>

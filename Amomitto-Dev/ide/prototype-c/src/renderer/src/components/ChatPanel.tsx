@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, type Manifest, type ChatResponse } from '../api';
 import ActivityLog from './ActivityLog';
 import PromptTemplates from './PromptTemplates';
 import SaveCard from './SaveCard';
+import type { ChatReference } from './DocumentViewer';
 
 interface ChatMessage {
     id: string;
@@ -27,6 +28,9 @@ interface Props {
     engagementPath?: string;
     pendingMessage?: string | null;
     onPendingConsumed?: () => void;
+    chatReference?: ChatReference | null;
+    onChatReferenceConsumed?: () => void;
+    folderTree?: any[];
 }
 
 // Parse <!-- FILE: name.md --> ... <!-- /FILE --> markers
@@ -57,7 +61,7 @@ function parseFileBlocks(content: string): Array<{ type: 'text'; text: string } 
     return parts;
 }
 
-export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc', engagementPath, pendingMessage, onPendingConsumed }: Props) {
+export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc', engagementPath, pendingMessage, onPendingConsumed, chatReference, onChatReferenceConsumed, folderTree = [] }: Props) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
@@ -72,6 +76,31 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     const [conversationId, setConversationId] = useState<string>(crypto.randomUUID());
     const [conversationList, setConversationList] = useState<Array<{ conversation_id: string; preview: string; message_count: number; last_active: string }>>([]);
     const [showConvDropdown, setShowConvDropdown] = useState(false);
+    const [activeRef, setActiveRef] = useState<ChatReference | null>(null);
+    const [mentionSearch, setMentionSearch] = useState<string | null>(null);
+    const [mentionedFiles, setMentionedFiles] = useState<Array<{ path: string; filename: string }>>([]);
+
+    // Flatten folder tree to file list for @ autocomplete
+    const flatFiles = useMemo(() => {
+        const files: Array<{ path: string; filename: string }> = [];
+        const walk = (nodes: any[]) => {
+            for (const node of nodes) {
+                if (node.type === 'file') files.push({ path: node.path, filename: node.name });
+                if (node.children) walk(node.children);
+            }
+        };
+        walk(folderTree);
+        return files;
+    }, [folderTree]);
+
+    // Accept chatReference from DocumentViewer selection
+    useEffect(() => {
+        if (chatReference) {
+            setActiveRef(chatReference);
+            onChatReferenceConsumed?.();
+            inputRef.current?.focus();
+        }
+    }, [chatReference]);
 
     // Refresh conversation list from server
     const refreshConvList = () => {
@@ -171,19 +200,39 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         const text = input.trim();
         if (!text || sending) return;
 
+        // Build context from active reference and mentioned files
+        let fullMessage = text;
+        const attachedFiles: Array<{ path: string; content: string }> = [];
+
+        // Attach reference from line selection
+        if (activeRef) {
+            attachedFiles.push({ path: activeRef.path, content: activeRef.selectedText });
+            fullMessage = `Re: ${activeRef.filename}:L${activeRef.startLine}-${activeRef.endLine}\n\n${text}`;
+        }
+
+        // Read and attach @mentioned files
+        for (const mf of mentionedFiles) {
+            try {
+                const content = await window.electronAPI?.readTextFile(mf.path);
+                if (content) attachedFiles.push({ path: mf.path, content });
+            } catch { /* skip unreadable files */ }
+        }
+
         const userMsg: ChatMessage = {
             id: crypto.randomUUID(),
             role: 'user',
-            content: text,
+            content: fullMessage,
             timestamp: new Date(),
         };
 
         setMessages(prev => [...prev, userMsg]);
         setInput('');
+        setActiveRef(null);
+        setMentionedFiles([]);
         setSending(true);
 
         try {
-            const response = await api.chat(text, tenantId, thinkingEnabled, conversationId);
+            const response = await api.chat(fullMessage, tenantId, thinkingEnabled, conversationId, attachedFiles.length > 0 ? attachedFiles : undefined);
             if (response.conversation_id) setConversationId(response.conversation_id);
 
             const assistantMsg: ChatMessage = {
@@ -310,13 +359,71 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
 
             {/* Input Bar */}
             <div className="px-3 pb-3">
-                <div className="flex items-center gap-2">
-                    <input ref={inputRef} type="text" value={input} onChange={e => setInput(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && sendMessage()}
-                        placeholder="Ask about GRC, compliance, audit..."
+                {/* Active reference block */}
+                {activeRef && (
+                    <div className="flex items-center gap-2 mb-2 px-3 py-2 rounded-lg text-[11px]" style={{ background: 'rgba(74, 158, 255, 0.1)', border: '1px solid rgba(74, 158, 255, 0.2)' }}>
+                        <span>📎</span>
+                        <span className="text-accent font-mono">{activeRef.filename}:L{activeRef.startLine}-{activeRef.endLine}</span>
+                        <span className="text-text-tertiary truncate flex-1" style={{ maxWidth: 200 }}>{activeRef.selectedText.slice(0, 60)}...</span>
+                        <button onClick={() => setActiveRef(null)} className="text-text-tertiary hover:text-white text-[10px]">✕</button>
+                    </div>
+                )}
+                {/* @mentioned files pills */}
+                {mentionedFiles.length > 0 && (
+                    <div className="flex items-center gap-1.5 mb-2 flex-wrap">
+                        {mentionedFiles.map((mf, i) => (
+                            <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono" style={{ background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.7)' }}>
+                                @{mf.filename}
+                                <button onClick={() => setMentionedFiles(prev => prev.filter((_, j) => j !== i))} className="text-text-tertiary hover:text-white">✕</button>
+                            </span>
+                        ))}
+                    </div>
+                )}
+                <div className="flex items-center gap-2 relative">
+                    <input ref={inputRef} type="text" value={input}
+                        onChange={e => {
+                            const val = e.target.value;
+                            setInput(val);
+                            // Detect @ mention
+                            const lastAt = val.lastIndexOf('@');
+                            if (lastAt >= 0 && (lastAt === 0 || val[lastAt - 1] === ' ')) {
+                                const query = val.slice(lastAt + 1);
+                                if (!query.includes(' ')) { setMentionSearch(query); return; }
+                            }
+                            setMentionSearch(null);
+                        }}
+                        onKeyDown={e => {
+                            if (e.key === 'Enter' && mentionSearch === null) sendMessage();
+                            if (e.key === 'Escape') setMentionSearch(null);
+                        }}
+                        placeholder="Ask about GRC, compliance, audit... (@ to mention a file)"
                         className="glass-input flex-1 px-4 py-2.5 text-[13px]" disabled={sending} />
                     <button onClick={sendMessage} disabled={sending || !input.trim()}
                         className="glass-button px-4 py-2.5 text-[13px] disabled:opacity-30 shrink-0">↑</button>
+
+                    {/* @ Mention autocomplete dropdown */}
+                    {mentionSearch !== null && (
+                        <div className="absolute bottom-full left-0 mb-1 w-full max-h-48 overflow-y-auto rounded-lg border" style={{ background: 'rgba(20,20,30,0.95)', borderColor: 'rgba(255,255,255,0.1)', backdropFilter: 'blur(20px)', zIndex: 100 }}>
+                            {flatFiles.filter(f => f.filename.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0, 12).map(f => (
+                                <button key={f.path} className="w-full text-left px-3 py-2 text-[12px] text-text-secondary hover:bg-white/[0.06] hover:text-white transition-colors flex items-center gap-2"
+                                    onClick={() => {
+                                        // Replace @query with @filename
+                                        const lastAt = input.lastIndexOf('@');
+                                        setInput(input.slice(0, lastAt) + '@' + f.filename + ' ');
+                                        setMentionedFiles(prev => [...prev.filter(m => m.path !== f.path), { path: f.path, filename: f.filename }]);
+                                        setMentionSearch(null);
+                                        inputRef.current?.focus();
+                                    }}>
+                                    <span className="w-1.5 h-1.5 rounded-full bg-accent/50 shrink-0" />
+                                    <span className="font-mono truncate">{f.filename}</span>
+                                    <span className="text-[10px] text-text-tertiary truncate ml-auto" style={{ maxWidth: 150 }}>{f.path.split('/').slice(-2, -1)[0]}/</span>
+                                </button>
+                            ))}
+                            {flatFiles.filter(f => f.filename.toLowerCase().includes(mentionSearch.toLowerCase())).length === 0 && (
+                                <div className="px-3 py-2 text-[11px] text-text-tertiary">No matching files</div>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
 

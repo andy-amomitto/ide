@@ -94,11 +94,11 @@ export const api = {
         return res.json();
     },
 
-    async chat(message: string, tenantId: string, thinking?: boolean, conversationId?: string): Promise<ChatResponse & { conversation_id?: string }> {
+    async chat(message: string, tenantId: string, thinking?: boolean, conversationId?: string, attachedFiles?: Array<{ path: string; content: string }>): Promise<ChatResponse & { conversation_id?: string }> {
         const res = await fetch(`${API_BASE}/chat`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message, tenant_id: tenantId, conversation_id: conversationId, thinking }),
+            body: JSON.stringify({ message, tenant_id: tenantId, conversation_id: conversationId, thinking, attached_files: attachedFiles }),
         });
         return res.json();
     },

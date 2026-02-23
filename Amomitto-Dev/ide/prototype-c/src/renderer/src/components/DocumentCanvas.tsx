@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { api, type Manifest } from '../api';
-import DocumentViewer from './DocumentViewer';
+import DocumentViewer, { type ChatReference } from './DocumentViewer';
 import PolicyPicker from './PolicyPicker';
 
 interface Props {
@@ -9,10 +9,11 @@ interface Props {
     manifest: Manifest | null;
     onRefresh: () => void;
     onSendMessage?: (msg: string) => void;
+    onChatReference?: (ref: ChatReference) => void;
     clientName?: string;
 }
 
-export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh, onSendMessage, clientName = 'Serval' }: Props) {
+export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh, onSendMessage, onChatReference, clientName = 'Serval' }: Props) {
     const [skills, setSkills] = useState<{ id: string; name: string; token_count: number }[]>([]);
     const [policyPickerOpen, setPolicyPickerOpen] = useState(false);
 
@@ -195,7 +196,7 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
     // Document view — DocumentViewer with tab bar
     return (
         <div className="glass-panel flex-1 flex flex-col overflow-hidden h-full">
-            <DocumentViewer selectedDoc={selectedDoc} onSelectDoc={onSelectDoc} />
+            <DocumentViewer selectedDoc={selectedDoc} onSelectDoc={onSelectDoc} onChatReference={onChatReference} />
         </div>
     );
 }

@@ -236,6 +236,29 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             }
         }
 
+        // Smart context: when any file is @mentioned, also auto-attach key engagement files
+        // so the LLM has source data to work with (ENGAGEMENT.md, CSVs, yamls, etc.)
+        if (attachedFiles.length > 0 && engagementPath) {
+            const contextExtensions = ['md', 'yaml', 'yml', 'csv'];
+            const maxExtraFiles = 8;
+            let extraCount = 0;
+            for (const f of flatFiles) {
+                if (extraCount >= maxExtraFiles) break;
+                if (attachedPaths.has(f.path)) continue;
+                const ext = f.filename.split('.').pop()?.toLowerCase() || '';
+                if (!contextExtensions.includes(ext)) continue;
+                // Skip very large files (CSVs can be huge)
+                try {
+                    const content = await window.electronAPI?.readTextFile(f.path);
+                    if (content && content.length < 8000) {
+                        attachedFiles.push({ path: f.path, content });
+                        attachedPaths.add(f.path);
+                        extraCount++;
+                    }
+                } catch { /* skip */ }
+            }
+        }
+
         const userMsg: ChatMessage = {
             id: crypto.randomUUID(),
             role: 'user',

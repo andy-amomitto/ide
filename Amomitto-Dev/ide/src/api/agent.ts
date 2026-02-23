@@ -213,6 +213,17 @@ RULES:
     return prompt;
 }
 
+// ─── Complexity Detection ───────────────────────────────────────────────────
+
+function needsThinking(message: string): boolean {
+    const simplePatterns = [
+        /^(hi|hello|hey|thanks|thank you|ok|okay|yes|no|sure|got it|sounds good)/i,
+        /^(what is|who are you|help)/i,
+    ];
+    const isShort = message.split(/\s+/).length < 8;
+    return !simplePatterns.some(p => p.test(message.trim())) && !isShort;
+}
+
 // ─── Agent Loop ─────────────────────────────────────────────────────────────
 
 const MAX_ITERATIONS = 10;
@@ -262,17 +273,20 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
         yield { type: 'status', message: iteration === 0 ? 'Thinking...' : `Processing (step ${iteration + 1})...` };
 
+        // Decide if we should use thinking for this message
+        const useThinking = request.thinking && needsThinking(request.message);
+
         // Call Anthropic with tools
         const body: Record<string, unknown> = {
             model: 'claude-sonnet-4-20250514',
-            max_tokens: request.thinking ? 16000 : 4096,
-            temperature: request.thinking ? 1 : 0.3,
+            max_tokens: useThinking ? 16000 : 4096,
+            temperature: useThinking ? 1 : 0.3,
             system: systemPrompt,
             messages,
             tools: TOOLS,
         };
 
-        if (request.thinking) {
+        if (useThinking) {
             body.thinking = { type: 'enabled', budget_tokens: 10000 };
         }
 

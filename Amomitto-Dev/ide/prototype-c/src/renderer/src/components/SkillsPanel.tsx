@@ -140,16 +140,9 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                                 style={{ paddingLeft: `${8 + depth * 14}px` }}
                                 onClick={() => setExpanded(prev => ({ ...prev, [node.path]: !isOpen }))}
                             >
-                                <span className="text-[10px] text-text-tertiary mr-1 w-3 text-center">
+                                <span className="text-[10px] text-text-tertiary mr-1.5 w-3 text-center">
                                     {isOpen ? '▾' : '▸'}
                                 </span>
-                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
-                                    {isOpen ? (
-                                        <path d="M1 4h3l1.5-2H9l1 2h5v9a1 1 0 01-1 1H2a1 1 0 01-1-1V4z" fill="#fbbf24" opacity="0.25" stroke="#fbbf24" strokeWidth="0.8" />
-                                    ) : (
-                                        <path d="M2 3h3l1.5-1.5H9l1 1.5h4a1 1 0 011 1v8a1 1 0 01-1 1H2a1 1 0 01-1-1V4a1 1 0 011-1z" fill="#fbbf24" opacity="0.2" stroke="#fbbf24" strokeWidth="0.8" />
-                                    )}
-                                </svg>
                                 <span className="text-[11px] text-text-secondary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
                                     {node.name}
                                 </span>

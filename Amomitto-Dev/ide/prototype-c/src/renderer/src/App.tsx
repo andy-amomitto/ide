@@ -269,6 +269,7 @@ export default function App() {
             {/* Manifest Bar — 40px */}
             <ManifestBar
                 manifest={manifest}
+                engagementPath={workspace.engagement_path}
                 onClear={async () => {
                     await api.clearContext();
                     refreshManifest();

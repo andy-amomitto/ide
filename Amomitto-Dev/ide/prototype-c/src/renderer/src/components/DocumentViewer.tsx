@@ -20,6 +20,7 @@ interface OpenTab {
     loading: boolean;
     editContent?: string;
     dirty?: boolean;
+    blobUrl?: string;  // for binary files (PDF, images)
 }
 
 export interface ChatReference {
@@ -69,33 +70,49 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc, onChatReferen
         setActiveTab(selectedDoc);
 
         if (!alreadyOpen) {
-            loadFile(selectedDoc, ext).then(content => {
+            loadFile(selectedDoc, ext).then(result => {
                 setTabs(prev => prev.map(t =>
-                    t.path === selectedDoc ? { ...t, content, editContent: content, loading: false } : t
+                    t.path === selectedDoc
+                        ? { ...t, content: result.content, editContent: result.content, blobUrl: result.blobUrl, loading: false }
+                        : t
                 ));
             });
         }
     }, [selectedDoc]);
 
-    const loadFile = useCallback(async (path: string, ext: string): Promise<string> => {
+    const loadFile = useCallback(async (path: string, ext: string): Promise<{ content: string; blobUrl?: string }> => {
         try {
             if (window.electronAPI?.openFile) {
                 const buffer = await window.electronAPI.openFile(path);
                 const bytes = new Uint8Array(buffer);
+
+                // Binary files: create blob URL for rendering
+                if (ext === 'pdf') {
+                    const blob = new Blob([bytes], { type: 'application/pdf' });
+                    const blobUrl = URL.createObjectURL(blob);
+                    return { content: `PDF: ${path} (${Math.round(bytes.length / 1024)}KB)`, blobUrl };
+                }
+
+                if (ext === 'docx') {
+                    return { content: `[DOCX file: ${path}]\n\nDOCX preview coming soon. File loaded (${bytes.length} bytes).` };
+                }
+
                 const decoder = new TextDecoder('utf-8');
-                if (ext === 'pdf') return `[PDF file: ${path}]\n\nPDF preview requires pdfjs-dist. File loaded (${bytes.length} bytes).`;
-                if (ext === 'docx') return `[DOCX file: ${path}]\n\nDOCX preview requires mammoth. File loaded (${bytes.length} bytes).`;
-                return decoder.decode(bytes);
+                return { content: decoder.decode(bytes) };
             }
             const res = await fetch(`http://localhost:3000/files?path=${encodeURIComponent(path)}`);
-            if (res.ok) return await res.text();
-            return `Failed to load: ${path}`;
+            if (res.ok) return { content: await res.text() };
+            return { content: `Failed to load: ${path}` };
         } catch (err) {
-            return `Error loading file: ${err instanceof Error ? err.message : 'unknown'}`;
+            return { content: `Error loading file: ${err instanceof Error ? err.message : 'unknown'}` };
         }
     }, []);
 
     const closeTab = (path: string) => {
+        // Revoke blob URL to prevent memory leaks
+        const closing = tabs.find(t => t.path === path);
+        if (closing?.blobUrl) URL.revokeObjectURL(closing.blobUrl);
+
         setTabs(prev => prev.filter(t => t.path !== path));
         if (activeTab === path) {
             const remaining = tabs.filter(t => t.path !== path);
@@ -174,6 +191,7 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc, onChatReferen
     }, []);
 
     const currentTab = tabs.find(t => t.path === activeTab);
+    const isPdf = currentTab?.ext === 'pdf' && !!currentTab?.blobUrl;
     const isTextEditable = currentTab && !['pdf', 'docx'].includes(currentTab.ext);
     const isMarkdown = currentTab?.ext === 'md';
 
@@ -248,6 +266,14 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc, onChatReferen
                         className="w-full h-full bg-transparent text-[13px] text-text-secondary leading-relaxed resize-none outline-none border-none px-6 py-5"
                         style={{ fontFamily: "'SF Mono', Menlo, monospace", minHeight: '100%' }}
                         spellCheck={false}
+                    />
+                ) : currentTab && isPdf ? (
+                    /* PDF viewer — Chromium built-in */
+                    <iframe
+                        src={currentTab.blobUrl}
+                        className="w-full h-full border-0"
+                        title={currentTab.filename}
+                        style={{ background: '#525659' }}
                     />
                 ) : currentTab && isMarkdown ? (
                     /* Markdown preview */

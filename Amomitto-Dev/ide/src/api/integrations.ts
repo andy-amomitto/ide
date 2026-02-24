@@ -37,6 +37,7 @@ interface ClientSources {
         org?: string;
         client_id?: string;
         client_secret?: string;
+        api_token?: string;  // legacy fallback for client_secret
     };
 }
 
@@ -124,12 +125,22 @@ export async function fetchVantaTests(engagementPath: string): Promise<{
     const sources = await readClientSources(engagementPath);
     const grc = sources?.grc_platform;
 
-    if (!grc?.client_id || !grc?.client_secret || grc?.tool !== 'vanta') {
+    if (grc?.tool !== 'vanta') {
+        return { tests: [], configured: false };
+    }
+
+    // Accept both naming conventions:
+    // Preferred: client_id / client_secret
+    // Legacy:    org (as client_id) / api_token (as client_secret)
+    const clientId = grc.client_id || grc.org;
+    const clientSecret = grc.client_secret || grc.api_token;
+
+    if (!clientId || !clientSecret) {
         return { tests: [], configured: false };
     }
 
     try {
-        const accessToken = await getVantaAccessToken(grc.client_id, grc.client_secret);
+        const accessToken = await getVantaAccessToken(clientId!, clientSecret!);
 
         // Vanta API: GET /v1/tests with statusFilter=NEEDS_ATTENTION
         const res = await fetch('https://api.vanta.com/v1/tests?statusFilter=NEEDS_ATTENTION&pageSize=50', {

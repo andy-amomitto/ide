@@ -18,6 +18,85 @@ interface Props {
 
 // ─── File Tree Node ──────────────────────────────────────────────────────────
 
+function getFileIcon(name: string): React.ReactNode {
+    const ext = name.split('.').pop()?.toLowerCase() || '';
+    const size = 14;
+
+    // PDF — red document
+    if (ext === 'pdf') return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#f87171" opacity="0.2" stroke="#f87171" strokeWidth="1" />
+            <text x="8" y="12" textAnchor="middle" fill="#f87171" fontSize="5" fontWeight="bold" fontFamily="system-ui">PDF</text>
+        </svg>
+    );
+
+    // Markdown — blue document
+    if (ext === 'md') return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#60a5fa" opacity="0.2" stroke="#60a5fa" strokeWidth="1" />
+            <text x="8" y="12" textAnchor="middle" fill="#60a5fa" fontSize="5.5" fontWeight="bold" fontFamily="system-ui">M↓</text>
+        </svg>
+    );
+
+    // Word docs
+    if (ext === 'docx' || ext === 'doc') return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#3b82f6" opacity="0.2" stroke="#3b82f6" strokeWidth="1" />
+            <text x="8" y="12" textAnchor="middle" fill="#3b82f6" fontSize="5.5" fontWeight="bold" fontFamily="system-ui">W</text>
+        </svg>
+    );
+
+    // Spreadsheets
+    if (['xlsx', 'xls', 'csv'].includes(ext)) return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#4ade80" opacity="0.2" stroke="#4ade80" strokeWidth="1" />
+            <text x="8" y="12" textAnchor="middle" fill="#4ade80" fontSize="5.5" fontWeight="bold" fontFamily="system-ui">XL</text>
+        </svg>
+    );
+
+    // Config / data files
+    if (['yaml', 'yml', 'json', 'toml', 'ini', 'env'].includes(ext)) return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#fbbf24" opacity="0.15" stroke="#fbbf24" strokeWidth="1" />
+            <path d="M5 7h6M5 9.5h4" stroke="#fbbf24" strokeWidth="0.8" opacity="0.7" />
+        </svg>
+    );
+
+    // Code files
+    if (['ts', 'tsx', 'js', 'jsx', 'py', 'sh', 'bash', 'tf', 'hcl', 'css', 'html'].includes(ext)) return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#a78bfa" opacity="0.15" stroke="#a78bfa" strokeWidth="1" />
+            <path d="M6 7l-2 2 2 2M10 7l2 2-2 2" stroke="#a78bfa" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" opacity="0.7" />
+        </svg>
+    );
+
+    // Images
+    if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico'].includes(ext)) return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <rect x="2" y="2" width="12" height="12" rx="1.5" fill="#38bdf8" opacity="0.15" stroke="#38bdf8" strokeWidth="1" />
+            <circle cx="6" cy="6" r="1.5" fill="#38bdf8" opacity="0.5" />
+            <path d="M3 12l3-4 2 2 2-3 3 5" fill="#38bdf8" opacity="0.3" />
+        </svg>
+    );
+
+    // Plain text
+    if (ext === 'txt' || ext === 'log') return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#9ca3af" opacity="0.15" stroke="#9ca3af" strokeWidth="1" />
+            <path d="M5 7h6M5 9.5h6M5 12h3" stroke="#9ca3af" strokeWidth="0.7" opacity="0.5" />
+        </svg>
+    );
+
+    // Default generic file
+    return (
+        <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+            <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" fill="#6b7280" opacity="0.15" stroke="#6b7280" strokeWidth="1" />
+            <path d="M9 1v4h4" stroke="#6b7280" strokeWidth="0.8" opacity="0.4" />
+        </svg>
+    );
+}
+
+// Keep color function for inline rename and new-file inputs 
 function getFileColor(name: string): string {
     const ext = name.split('.').pop()?.toLowerCase() || '';
     if (ext === 'pdf') return '#f87171';
@@ -61,10 +140,16 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                                 style={{ paddingLeft: `${8 + depth * 14}px` }}
                                 onClick={() => setExpanded(prev => ({ ...prev, [node.path]: !isOpen }))}
                             >
-                                <span className="text-[10px] text-text-tertiary mr-1.5 w-3 text-center">
+                                <span className="text-[10px] text-text-tertiary mr-1 w-3 text-center">
                                     {isOpen ? '▾' : '▸'}
                                 </span>
-                                <span className="text-[10px] opacity-50 mr-1.5">📁</span>
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0 mr-1.5">
+                                    {isOpen ? (
+                                        <path d="M1 4h3l1.5-2H9l1 2h5v9a1 1 0 01-1 1H2a1 1 0 01-1-1V4z" fill="#fbbf24" opacity="0.25" stroke="#fbbf24" strokeWidth="0.8" />
+                                    ) : (
+                                        <path d="M2 3h3l1.5-1.5H9l1 1.5h4a1 1 0 011 1v8a1 1 0 01-1 1H2a1 1 0 01-1-1V4a1 1 0 011-1z" fill="#fbbf24" opacity="0.2" stroke="#fbbf24" strokeWidth="0.8" />
+                                    )}
+                                </svg>
                                 <span className="text-[11px] text-text-secondary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
                                     {node.name}
                                 </span>
@@ -126,10 +211,7 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                         onDoubleClick={() => onRenameStart(node.path, node.name)}
                         title={node.path}
                     >
-                        <span
-                            className="w-2 h-2 rounded-full shrink-0 mr-2"
-                            style={{ background: getFileColor(node.name) }}
-                        />
+                        {getFileIcon(node.name)}
                         <span className="text-[11px] text-text-primary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
                             {node.name}
                         </span>
@@ -288,7 +370,7 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                                         }}
                                         title={doc}
                                     >
-                                        <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: getFileColor(filename) }} />
+                                        {getFileIcon(filename)}
                                         <span className="text-[11px] text-text-primary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
                                             {filename}
                                         </span>

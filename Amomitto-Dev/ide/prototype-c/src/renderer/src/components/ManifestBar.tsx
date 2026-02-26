@@ -55,9 +55,10 @@ interface Props {
     manifest: Manifest | null;
     onClear: () => void;
     engagementPath?: string;
+    onOpenIntegrationPanel?: () => void;
 }
 
-export default function ManifestBar({ manifest, onClear, engagementPath }: Props) {
+export default function ManifestBar({ manifest, onClear, engagementPath, onOpenIntegrationPanel }: Props) {
     const tokenCount = manifest?.token_count || 0;
     const tokenLimit = manifest?.token_limit || 200000;
     const skillCount = manifest?.skills_loaded?.length || 0;
@@ -124,21 +125,14 @@ export default function ManifestBar({ manifest, onClear, engagementPath }: Props
     }, []);
 
     const handleClick = useCallback((integration: Integration) => {
-        if (integration.connected) {
-            // If connected, could open the integration dashboard
-            if (integration.id === 'vanta') window.open('https://app.vanta.com', '_blank');
-            if (integration.id === 'jira') {
-                // Try to open Jira from CLIENT_SOURCES
-                window.open('https://atlassian.net', '_blank');
-            }
-        } else if (integration.configured && integration.error) {
-            // Show error details
-            alert(`${integration.name} Error:\n\n${integration.error}`);
+        if (integration.connected || integration.configured) {
+            // Open the slide-out integration panel
+            onOpenIntegrationPanel?.();
         } else {
             // Not configured — prompt to add credentials
             alert(`To connect ${integration.name}, add credentials to CLIENT_SOURCES.yaml in your engagement folder.`);
         }
-    }, []);
+    }, [onOpenIntegrationPanel]);
 
     const openInEditor = useCallback((_field: string) => {
         if (!engagementPath) return;
@@ -147,7 +141,7 @@ export default function ManifestBar({ manifest, onClear, engagementPath }: Props
     }, [engagementPath]);
 
     return (
-        <div className="glass-panel-flat flex items-center justify-between h-10 px-5 shrink-0">
+        <div className="flex items-center justify-between h-10 px-5 shrink-0" style={{ background: 'var(--surface-2)' }}>
             {/* Left: Integration icons */}
             <div className="flex items-center gap-1">
                 {integrations.map(i => (
@@ -226,7 +220,7 @@ export default function ManifestBar({ manifest, onClear, engagementPath }: Props
                                 setContextMenu(null);
                             }}
                         >
-                            🔗  Open Dashboard
+                            🔗  Open Integrations
                         </button>
                     )}
                     {contextMenu.integration.error && (

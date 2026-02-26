@@ -4,13 +4,14 @@ import { api, type Manifest } from './api';
 import WorkspaceBar from './components/WorkspaceBar';
 import WorkspacePicker from './components/WorkspacePicker';
 import SkillsPanel from './components/SkillsPanel';
-import IntegrationsPanel from './components/IntegrationsPanel';
+import IntegrationPanel from './components/IntegrationPanel';
 
 import DocumentCanvas from './components/DocumentCanvas';
 import type { ChatReference } from './components/DocumentViewer';
 import ChatPanel from './components/ChatPanel';
 import ManifestBar from './components/ManifestBar';
 import BrowserTab from './components/BrowserTab';
+import EngagementRail from './components/EngagementRail';
 
 // ─── Default Workspace ───────────────────────────────────────────────────────
 interface Workspace {
@@ -41,6 +42,44 @@ export default function App() {
     const [contextBanner, setContextBanner] = useState<string | null>(null);
     const [chatReference, setChatReference] = useState<ChatReference | null>(null);
     const [showBrowser, setShowBrowser] = useState(false);
+    const [engagements, setEngagements] = useState<EngagementInfo[]>([]);
+    const [integrationConfigs, setIntegrationConfigs] = useState<IntegrationConfig[]>([]);
+    const [integrationManifest, setIntegrationManifest] = useState<SyncManifest | null>(null);
+    const [integrationPanelOpen, setIntegrationPanelOpen] = useState(false);
+
+    // Discover engagement repos on mount and periodically (catches new repos mid-session)
+    const refreshEngagements = useCallback(async () => {
+        try {
+            const list = await window.electronAPI?.discoverEngagements(workspace.engagement_path);
+            if (list) setEngagements(list);
+        } catch { /* non-blocking */ }
+    }, [workspace.engagement_path]);
+
+    useEffect(() => {
+        refreshEngagements();
+        const interval = setInterval(refreshEngagements, 30000);
+        return () => clearInterval(interval);
+    }, [refreshEngagements]);
+
+    // Detect integrations and sync on workspace load
+    useEffect(() => {
+        async function detectAndSync() {
+            if (!workspace.engagement_path) return;
+            try {
+                const configs = await window.electronAPI?.integrationsDetect(workspace.engagement_path);
+                if (configs) setIntegrationConfigs(configs);
+                // Read existing manifest first for immediate UI
+                const manifest = await window.electronAPI?.integrationsReadManifest(workspace.engagement_path);
+                if (manifest) setIntegrationManifest(manifest);
+                // Background sync — don't block UI
+                window.electronAPI?.integrationsSyncAll(workspace.engagement_path).then(async () => {
+                    const updated = await window.electronAPI?.integrationsReadManifest(workspace.engagement_path);
+                    if (updated) setIntegrationManifest(updated);
+                }).catch(() => { });
+            } catch { /* non-blocking */ }
+        }
+        detectAndSync();
+    }, [workspace.engagement_path]);
 
     // Scan engagement folder on mount and workspace change
     useEffect(() => {
@@ -177,111 +216,131 @@ export default function App() {
     }, [refreshManifest]);
 
     return (
-        <div className="flex flex-col h-screen w-screen overflow-hidden">
-            {/* Workspace Bar — 48px */}
-            <WorkspaceBar
-                clientName={workspace.client_name}
-                framework={workspace.framework}
-                phase={workspace.phase}
-                backendLive={backendLive}
-                onNotebookLM={() => window.electronAPI?.openExternal('https://notebooklm.google.com')}
-                onOpenWorkspacePicker={() => setPickerOpen(true)}
-                onToggleBrowser={() => {
-                    const next = !showBrowser;
-                    setShowBrowser(next);
-                    if (!next) window.electronAPI?.browserHideAll();
-                }}
-                showBrowser={showBrowser}
+        <div className="flex h-screen w-screen overflow-hidden">
+            {/* Engagement Rail — 60px far left */}
+            <EngagementRail
+                engagements={engagements}
+                activePath={workspace.engagement_path}
+                onSwitch={handleSelectFolder}
+                onOpenPicker={() => setPickerOpen(true)}
             />
 
-            {/* Context generation banner */}
-            {contextBanner && (
-                <div className="mx-2 px-4 py-2 rounded-lg bg-accent/15 border border-accent/20 flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-2">
-                        <span className="text-[13px]">📋</span>
-                        <span className="text-[12px] text-accent">{contextBanner}</span>
-                    </div>
-                    <button
-                        onClick={() => setContextBanner(null)}
-                        className="text-[11px] text-accent/60 hover:text-accent transition-colors"
-                    >✕</button>
-                </div>
-            )}
+            {/* Main content area */}
+            <div className="flex flex-col flex-1 overflow-hidden">
+                {/* Workspace Bar — 48px */}
+                <WorkspaceBar
+                    clientName={workspace.client_name}
+                    framework={workspace.framework}
+                    phase={workspace.phase}
+                    backendLive={backendLive}
+                    onNotebookLM={() => window.electronAPI?.openExternal('https://notebooklm.google.com')}
+                    onOpenWorkspacePicker={() => setPickerOpen(true)}
+                    onToggleBrowser={() => {
+                        const next = !showBrowser;
+                        setShowBrowser(next);
+                        if (!next) window.electronAPI?.browserHideAll();
+                    }}
+                    showBrowser={showBrowser}
+                />
 
-            {/* Main Content Area — Analyst view */}
-            <div className="flex-1 overflow-hidden">
-                <Group orientation="horizontal" className="h-full">
-                    {/* Left Sidebar — Skills + Outputs + Integrations */}
-                    <Panel defaultSize="20%" minSize="16%" maxSize="35%">
-                        <div className="flex flex-col h-full overflow-hidden">
-                            <SkillsPanel
-                                manifest={manifest}
-                                onRefresh={refreshManifest}
-                                onSelectDoc={setSelectedDoc}
-                                folderTree={folderTree}
-                                engagementPath={workspace.engagement_path}
-                            />
-                            <IntegrationsPanel />
+                {/* Context generation banner */}
+                {contextBanner && (
+                    <div className="mx-2 px-4 py-2 rounded-lg bg-accent/15 border border-accent/20 flex items-center justify-between shrink-0">
+                        <div className="flex items-center gap-2">
+                            <span className="text-[13px]">📋</span>
+                            <span className="text-[12px] text-accent">{contextBanner}</span>
                         </div>
-                    </Panel>
-                    <Separator className="resize-handle" />
-                    {/* Center — Document Canvas or Browser */}
-                    <Panel defaultSize="52%" minSize="30%">
-                        {showBrowser ? (
-                            <BrowserTab
+                        <button
+                            onClick={() => setContextBanner(null)}
+                            className="text-[11px] text-accent/60 hover:text-accent transition-colors"
+                        >✕</button>
+                    </div>
+                )}
+
+                {/* Main Content Area — Analyst view */}
+                <div className="flex-1 overflow-hidden">
+                    <Group orientation="horizontal" className="h-full">
+                        {/* Left Sidebar — Skills + Outputs + Integrations */}
+                        <Panel defaultSize="20%" minSize="16%" maxSize="35%">
+                            <div className="flex flex-col h-full overflow-hidden">
+                                <SkillsPanel
+                                    manifest={manifest}
+                                    onRefresh={refreshManifest}
+                                    onSelectDoc={setSelectedDoc}
+                                    folderTree={folderTree}
+                                    engagementPath={workspace.engagement_path}
+                                />
+                            </div>
+                        </Panel>
+                        <Separator className="resize-handle" />
+                        {/* Center — Document Canvas or Browser */}
+                        <Panel defaultSize="52%" minSize="30%">
+                            {showBrowser ? (
+                                <BrowserTab
+                                    tenantId={workspace.tenant_id}
+                                    bookmarks={workspace.bookmarks || []}
+                                />
+                            ) : (
+                                <DocumentCanvas
+                                    selectedDoc={selectedDoc}
+                                    onSelectDoc={setSelectedDoc}
+                                    manifest={manifest}
+                                    onRefresh={refreshManifest}
+                                    onSendMessage={(msg) => setPendingMessage(msg)}
+                                    onChatReference={(ref) => setChatReference(ref)}
+                                    clientName={workspace.client_name}
+                                    framework={workspace.framework}
+                                    engagementPath={workspace.engagement_path}
+                                />
+                            )}
+                        </Panel>
+                        <Separator className="resize-handle" />
+                        {/* Chat Panel — right */}
+                        <Panel defaultSize="28%" minSize="22%" maxSize="45%">
+                            <ChatPanel
                                 tenantId={workspace.tenant_id}
-                                bookmarks={workspace.bookmarks || []}
-                            />
-                        ) : (
-                            <DocumentCanvas
-                                selectedDoc={selectedDoc}
-                                onSelectDoc={setSelectedDoc}
                                 manifest={manifest}
                                 onRefresh={refreshManifest}
-                                onSendMessage={(msg) => setPendingMessage(msg)}
-                                onChatReference={(ref) => setChatReference(ref)}
-                                clientName={workspace.client_name}
                                 framework={workspace.framework}
+                                clientName={workspace.client_name}
                                 engagementPath={workspace.engagement_path}
+                                pendingMessage={pendingMessage}
+                                onPendingConsumed={() => setPendingMessage(null)}
+                                chatReference={chatReference}
+                                onChatReferenceConsumed={() => setChatReference(null)}
+                                folderTree={folderTree}
                             />
-                        )}
-                    </Panel>
-                    <Separator className="resize-handle" />
-                    {/* Chat Panel — right */}
-                    <Panel defaultSize="28%" minSize="22%" maxSize="45%">
-                        <ChatPanel
-                            tenantId={workspace.tenant_id}
-                            manifest={manifest}
-                            onRefresh={refreshManifest}
-                            framework={workspace.framework}
-                            clientName={workspace.client_name}
-                            engagementPath={workspace.engagement_path}
-                            pendingMessage={pendingMessage}
-                            onPendingConsumed={() => setPendingMessage(null)}
-                            chatReference={chatReference}
-                            onChatReferenceConsumed={() => setChatReference(null)}
-                            folderTree={folderTree}
-                        />
-                    </Panel>
-                </Group>
-            </div>
+                        </Panel>
+                    </Group>
+                </div>
 
-            {/* Manifest Bar — 40px */}
-            <ManifestBar
-                manifest={manifest}
-                engagementPath={workspace.engagement_path}
-                onClear={async () => {
-                    await api.clearContext();
-                    refreshManifest();
-                }}
-            />
+                {/* Manifest Bar — 40px */}
+                <ManifestBar
+                    manifest={manifest}
+                    engagementPath={workspace.engagement_path}
+                    onClear={async () => {
+                        await api.clearContext();
+                        refreshManifest();
+                    }}
+                    onOpenIntegrationPanel={() => setIntegrationPanelOpen(true)}
+                />
 
-            {/* Workspace Picker Modal */}
-            <WorkspacePicker
-                open={pickerOpen}
-                onClose={() => setPickerOpen(false)}
-                onSelectFolder={handleSelectFolder}
-            />
+                {/* Workspace Picker Modal */}
+                <WorkspacePicker
+                    open={pickerOpen}
+                    onClose={() => setPickerOpen(false)}
+                    onSelectFolder={handleSelectFolder}
+                />
+
+                {/* Integration Panel Slide-out */}
+                <IntegrationPanel
+                    open={integrationPanelOpen}
+                    onClose={() => setIntegrationPanelOpen(false)}
+                    engagementPath={workspace.engagement_path}
+                    clientName={workspace.client_name}
+                    integrationConfigs={integrationConfigs}
+                />
+            </div>{/* end main content */}
         </div>
     );
 }

@@ -13,6 +13,7 @@
 
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import { join } from 'path';
 import 'dotenv/config';
 
 import { listSkills, getSkill, discoverSkills } from '../skills/discovery.js';
@@ -21,13 +22,16 @@ import { routeTask, clearRoutingCache } from '../skills/router.js';
 import { healthCheck as qdrantHealth } from '../db/qdrant.js';
 import { healthCheck as pgHealth } from '../db/postgres.js';
 import { getProviderStatus } from '../router/model-router.js';
-import { ensureConversationTable, saveMessage, getHistory, clearHistory, listConversations } from '../db/conversations.js';
+import { ensureConversationTable, saveMessage, saveTurn, getHistory, getFullHistory, reconstructMessageChain, clearHistory, listConversations } from '../db/conversations.js';
 import { ensureOutputsTable, listOutputs, deleteOutput } from '../db/outputs.js';
 import { saveFile } from './files.js';
 import { generateContext } from './workspace.js';
 import { fetchVantaTests, fetchJiraTickets } from './integrations.js';
 
 const app = Fastify({ logger: true });
+
+const pendingApprovals = new Map<string, { approved: boolean; timestamp: number }>();
+export { pendingApprovals };
 
 // CORS — allow any localhost origin regardless of port (permanent fix)
 await app.register(cors, {
@@ -290,6 +294,7 @@ app.post('/chat', async (request) => {
 // ─── Streaming Agent Chat ───────────────────────────────────────────────────
 
 import { runAgent, type AgentEvent } from './agent.js';
+import { loadWorkspaceConfig } from './workspace-config.js';
 
 app.post('/chat/stream', async (request, reply) => {
     const { message, tenant_id, conversation_id, thinking, attached_files, engagement_path, history } = request.body as {
@@ -307,11 +312,19 @@ app.post('/chat/stream', async (request, reply) => {
         return { error: 'message field is required' };
     }
 
-    const tenantId = tenant_id || 'firmscribe';
+    // Resolve tenant from workspace.yaml if engagement_path is provided
+    const wsConfig = engagement_path ? await loadWorkspaceConfig(engagement_path) : null;
+    const tenantId = tenant_id || wsConfig?.tenant_id || 'unknown';
     const conversationId = conversation_id || crypto.randomUUID();
 
     // Save user message
-    await saveMessage({ tenantId, conversationId, role: 'user', content: message });
+    await saveTurn({
+        tenantId,
+        conversationId,
+        role: 'user',
+        content: message,
+        contentBlocks: [{ type: 'text', text: message }],
+    });
 
     // Set SSE headers
     reply.raw.writeHead(200, {
@@ -329,6 +342,9 @@ app.post('/chat/stream', async (request, reply) => {
     let thinkingText = '';
     let latencyMs = 0;
     let model = '';
+    let contentBlocks: Array<Record<string, unknown>> = [];
+
+    let pendingApprovalId = '';
 
     try {
         for await (const event of runAgent({
@@ -338,7 +354,27 @@ app.post('/chat/stream', async (request, reply) => {
             history,
             attachedFiles: attached_files,
             engagementPath: engagement_path,
+            approvalCallback: async () => {
+                const timeout = 60_000;
+                const interval = 500;
+                let elapsed = 0;
+                while (elapsed < timeout) {
+                    const decision = pendingApprovals.get(pendingApprovalId);
+                    if (decision) {
+                        pendingApprovals.delete(pendingApprovalId);
+                        return decision.approved;
+                    }
+                    await new Promise(r => setTimeout(r, interval));
+                    elapsed += interval;
+                }
+                return false;
+            },
         })) {
+            // Capture approval ID before the callback polls for it
+            if (event.type === 'approval_required') {
+                pendingApprovalId = event.id;
+            }
+
             // Stream each event
             reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
 
@@ -348,6 +384,7 @@ app.post('/chat/stream', async (request, reply) => {
             if (event.type === 'done') {
                 latencyMs = event.latency_ms;
                 model = event.model;
+                contentBlocks = event.content_blocks || [];
             }
         }
     } catch (err) {
@@ -356,13 +393,15 @@ app.post('/chat/stream', async (request, reply) => {
 
     // Save assistant response to DB
     if (fullReply) {
-        await saveMessage({
+        await saveTurn({
             tenantId,
             conversationId,
             role: 'assistant',
             content: fullReply,
+            contentBlocks: contentBlocks.length > 0 ? contentBlocks as any : undefined,
             thinking: thinkingText || undefined,
             latencyMs,
+            model,
         });
     }
 
@@ -471,6 +510,97 @@ app.post('/workspace/generate-context', async (request) => {
     }
 
     return generateContext({ tenant_id, engagement_path });
+});
+
+// ─── Approval ────────────────────────────────────────────────────────────────
+
+app.post('/chat/approve', async (request) => {
+    const { conversation_id, approval_id, approved } = request.body as {
+        conversation_id: string;
+        approval_id: string;
+        approved: boolean;
+    };
+    pendingApprovals.set(approval_id, { approved, timestamp: Date.now() });
+    return { status: 'received', approval_id, approved };
+});
+
+// ─── Full Conversation History ──────────────────────────────────────────────
+
+app.get('/conversations/:tenant_id/:conversation_id/full', async (request) => {
+    const { tenant_id, conversation_id } = request.params as { tenant_id: string; conversation_id: string };
+    const turns = await getFullHistory(tenant_id, conversation_id);
+    const messageChain = reconstructMessageChain(turns);
+    return { turns, messageChain };
+});
+
+// ─── Usage / Cost Tracking ──────────────────────────────────────────────────
+
+import { readFile as fsReadFile, writeFile as fsWriteFile2, mkdir as fsMkdir2 } from 'fs/promises';
+import { homedir } from 'os';
+
+const USAGE_FILE = join(homedir(), '.amomitto', 'usage.json');
+
+interface UsageEntry {
+    month: string;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    totalCost: number;
+    callCount: number;
+    byModel: Record<string, { inputTokens: number; outputTokens: number; cost: number; calls: number }>;
+}
+
+async function loadUsage(): Promise<Record<string, UsageEntry>> {
+    try {
+        const raw = await fsReadFile(USAGE_FILE, 'utf-8');
+        return JSON.parse(raw);
+    } catch {
+        return {};
+    }
+}
+
+async function saveUsage(data: Record<string, UsageEntry>): Promise<void> {
+    await fsMkdir2(join(homedir(), '.amomitto'), { recursive: true });
+    await fsWriteFile2(USAGE_FILE, JSON.stringify(data, null, 2), 'utf-8');
+}
+
+app.get('/usage', async () => {
+    const data = await loadUsage();
+    const month = new Date().toISOString().slice(0, 7);
+    return data[month] ?? { month, totalInputTokens: 0, totalOutputTokens: 0, totalCost: 0, callCount: 0, byModel: {} };
+});
+
+app.get('/usage/all', async () => {
+    return await loadUsage();
+});
+
+app.post('/usage', async (request) => {
+    const { model, inputTokens, outputTokens, cost } = request.body as {
+        model: string;
+        inputTokens: number;
+        outputTokens: number;
+        cost: number;
+    };
+
+    const month = new Date().toISOString().slice(0, 7);
+    const data = await loadUsage();
+    const entry = data[month] ?? { month, totalInputTokens: 0, totalOutputTokens: 0, totalCost: 0, callCount: 0, byModel: {} };
+
+    entry.totalInputTokens += inputTokens;
+    entry.totalOutputTokens += outputTokens;
+    entry.totalCost += cost;
+    entry.callCount += 1;
+
+    const m = entry.byModel[model] ?? { inputTokens: 0, outputTokens: 0, cost: 0, calls: 0 };
+    m.inputTokens += inputTokens;
+    m.outputTokens += outputTokens;
+    m.cost += cost;
+    m.calls += 1;
+    entry.byModel[model] = m;
+
+    data[month] = entry;
+    await saveUsage(data);
+
+    return entry;
 });
 
 // ─── Start ──────────────────────────────────────────────────────────────────

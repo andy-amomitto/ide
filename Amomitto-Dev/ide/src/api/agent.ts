@@ -9,7 +9,7 @@
  */
 
 import { basename, resolve } from 'path';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { defaultRegistry, type ToolContext } from './tool-registry.js';
 import { getLoadedSkills, loadSkill, clearContext } from '../skills/context.js';
 import { getSkill } from '../skills/discovery.js';
@@ -30,7 +30,7 @@ export type AgentEvent =
     | { type: 'plan'; steps: Array<{ description: string; tool?: string }> }
     | { type: 'approval_required'; id: string; tool: string; args: Record<string, unknown>; description: string }
     | { type: 'artifact'; id: string; kind: string; filename: string; content: string; framework?: string; controls?: string[] }
-    | { type: 'done'; latency_ms: number; model: string; usage: { input_tokens: number; output_tokens: number }; content_blocks: Array<Record<string, unknown>>; context_breakdown?: Record<string, number> }
+    | { type: 'done'; latency_ms: number; model: string; usage: { input_tokens: number; output_tokens: number }; content_blocks: Array<Record<string, unknown>>; context_breakdown?: Record<string, number>; incomplete?: boolean; checkpointFile?: string }
     | { type: 'error'; message: string };
 
 export interface AgentRequest {
@@ -327,11 +327,29 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     let finalModel = '';
     const contentBlocks: Array<Record<string, unknown>> = [];
     let toolResultCharsTotal = 0;  // Instrumentation: track total tool result chars
+    let allAccumulatedText = '';   // Track all text output across iterations for checkpoint
+    let checkpointWarningFired = false;
 
     // ── Agent loop ────────────────────────────────────────────────────────
     const maxIterations = wsConfig.max_iterations || DEFAULT_MAX_ITERATIONS;
     for (let iteration = 0; iteration < maxIterations; iteration++) {
         console.log(`[AGENT-DEBUG] ── iteration ${iteration} ──`);
+
+        // ── Pre-limit checkpoint warning ──────────────────────────────────
+        // Fire at maxIterations - 2 to give agent 2 iterations of buffer
+        // to write a meaningful remaining-work assessment
+        if (iteration === maxIterations - 2 && !checkpointWarningFired) {
+            checkpointWarningFired = true;
+            yield { type: 'status', message: 'Approaching iteration limit — checkpointing progress' } as AgentEvent;
+            console.log(`[AGENT] Checkpoint warning at iteration ${iteration} (max: ${maxIterations})`);
+
+            // Inject a system message telling the agent to wrap up
+            messages.push({
+                role: 'user',
+                content: '[SYSTEM] You are approaching the iteration limit. You have 2 iterations remaining. Please summarize what you have completed so far and what work remains. Write your partial results and a clear description of remaining work in your response.',
+            });
+        }
+
         yield { type: 'status', message: iteration === 0 ? 'Thinking...' : `Processing (step ${iteration + 1})...` };
 
         const useThinking = request.thinking && needsThinking(request.message);
@@ -442,6 +460,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
         }
         if (accumulatedText) {
             contentBlocks.push({ type: 'text', text: accumulatedText });
+            allAccumulatedText += accumulatedText + '\n\n';
         }
 
         // ── No tool calls → final response ────────────────────────────────
@@ -566,6 +585,43 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
         messages.push({ role: 'user', content: toolResults });
     }
 
+    // ── Checkpoint file write (if loop exited by hitting iteration limit) ──
+    let checkpointFile: string | undefined;
+    const hitIterationLimit = checkpointWarningFired;
+
+    if (hitIterationLimit && engagementPath) {
+        try {
+            const workingDir = resolve(engagementPath, 'working');
+            await mkdir(workingDir, { recursive: true });
+
+            const timestamp = new Date().toISOString();
+            const slug = request.message.slice(0, 40).replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase();
+            const filename = `checkpoint-${slug}-${Date.now()}.md`;
+            const filepath = resolve(workingDir, filename);
+
+            const checkpointContent = `[INCOMPLETE — iteration limit reached at step ${maxIterations} of estimated ${maxIterations}]
+[Task: ${request.message}]
+[Resume with /continue]
+[Checkpoint: ${timestamp}]
+
+--- COMPLETED SO FAR ---
+${allAccumulatedText.trim() || '(no text output produced)'}
+
+--- REMAINING ---
+${allAccumulatedText.includes('remain') || allAccumulatedText.includes('still need')
+                    ? '(see agent assessment above)'
+                    : 'Agent did not produce a remaining-work assessment. Review completed content above and determine what additional analysis is needed.'}
+`;
+
+            await writeFile(filepath, checkpointContent, 'utf-8');
+            checkpointFile = `working/${filename}`;
+            console.log(`[AGENT] Checkpoint written: ${filepath}`);
+            yield { type: 'status', message: `Checkpoint saved: ${checkpointFile}` } as AgentEvent;
+        } catch (err) {
+            console.warn(`[AGENT] Failed to write checkpoint:`, (err as Error).message);
+        }
+    }
+
     const latencyMs = Math.round(performance.now() - startTime);
 
     pipelineEvents.emit_event({
@@ -591,5 +647,6 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
         usage: totalUsage,
         content_blocks: contentBlocks,
         context_breakdown: contextBreakdown,
+        ...(hitIterationLimit ? { incomplete: true, checkpointFile } : {}),
     };
 }

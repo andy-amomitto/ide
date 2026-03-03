@@ -159,29 +159,50 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     console.log(`[AGENT-DEBUG] System prompt built (${systemPrompt.length} chars)`);
 
     // ── Automatic skill routing ───────────────────────────────────────────
-    // Per CLAUDE.md §3: route task to relevant skill before analysis.
-    // Only on first message (no history), and only if workspace enables it.
-    if (!request.history?.length && wsConfig.auto_skill_routing) {
-        yield { type: 'status', message: 'Routing to skills...' };
-        try {
+    // Route task to relevant skill before analysis.
+    // Fires on EVERY message (not just session open).
+    // Session open: clearContext() to prevent bleed from previous sessions.
+    // Follow-ups: dedup against already-loaded skills.
+    if (wsConfig.auto_skill_routing) {
+        const isSessionOpen = !request.history?.length;
+
+        if (isSessionOpen) {
             // Clear previous session's skills to prevent bleed
             clearContext();
+        }
 
+        yield { type: 'status', message: 'Routing to skills...' };
+        try {
             const routeResults = await routeTask(request.message, { limit: 3, minConfidence: 0.5 });
             const topMatches = routeResults.filter(r => r.confidence >= 0.7);
 
             if (topMatches.length > 0) {
-                // Cap at 3 skills per CLAUDE.md §3 loading rules
-                const toLoad = topMatches.slice(0, 3);
-                for (const match of toLoad) {
-                    const loadResult = await loadSkill(match.skill_id);
-                    if (loadResult?.loaded) {
-                        yield { type: 'status', message: `Loaded skill: ${match.skill_name} (${(match.confidence * 100).toFixed(0)}% confidence)` };
-                        console.log(`[AGENT] Auto-loaded skill: ${match.skill_id} (confidence: ${match.confidence})`);
+                const currentlyLoaded = new Set(getLoadedSkills().map(s => s.id));
+                let newSkillsLoaded = false;
+
+                // Cap at 3 total skills
+                const toConsider = topMatches.slice(0, 3);
+                for (const match of toConsider) {
+                    if (currentlyLoaded.has(match.skill_id)) {
+                        // Already loaded — observable status, no reload
+                        yield { type: 'status', message: `Skill already loaded: ${match.skill_name}` };
+                        console.log(`[AGENT] Skill already loaded, skipping: ${match.skill_id}`);
+                    } else if (currentlyLoaded.size + (newSkillsLoaded ? 1 : 0) < 3) {
+                        // New skill — load it if under cap
+                        const loadResult = await loadSkill(match.skill_id);
+                        if (loadResult?.loaded) {
+                            yield { type: 'status', message: `Loaded skill: ${match.skill_name} (${(match.confidence * 100).toFixed(0)}% confidence)` };
+                            console.log(`[AGENT] Auto-loaded skill: ${match.skill_id} (confidence: ${match.confidence})`);
+                            currentlyLoaded.add(match.skill_id);
+                            newSkillsLoaded = true;
+                        }
                     }
                 }
-                // Rebuild system prompt with loaded skills included
-                systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
+
+                // Rebuild system prompt only if new skills were actually loaded
+                if (newSkillsLoaded) {
+                    systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
+                }
             } else if (routeResults.length > 0) {
                 yield { type: 'status', message: `No high-confidence skill match (best: ${routeResults[0].skill_name} at ${(routeResults[0].confidence * 100).toFixed(0)}%)` };
                 console.log(`[AGENT] No skill matched with ≥0.7 confidence. Best: ${routeResults[0].skill_id} at ${routeResults[0].confidence}`);

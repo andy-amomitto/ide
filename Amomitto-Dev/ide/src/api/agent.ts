@@ -13,6 +13,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { defaultRegistry, type ToolContext } from './tool-registry.js';
 import { getLoadedSkills, loadSkill, clearContext } from '../skills/context.js';
 import { getSkill } from '../skills/discovery.js';
+import { findLatestCheckpoint, markCheckpointComplete, type CheckpointData } from './checkpoint.js';
 import { routeTask } from '../skills/router.js';
 import { pipelineEvents } from './events.js';
 import { routeCompletionStream, type StreamEvent } from '../router/model-router.js';
@@ -230,6 +231,40 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     console.log('[AGENT-DEBUG] Building system prompt...');
     let systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
     console.log(`[AGENT-DEBUG] System prompt built (${systemPrompt.length} chars)`);
+
+    // ── /continue detection ──────────────────────────────────────────────
+    // If the user sends "/continue", find the latest checkpoint and resume
+    let resumedCheckpoint: CheckpointData | null = null;
+    if (request.message.trim().toLowerCase() === '/continue' && engagementPath) {
+        yield { type: 'status', message: 'Looking for checkpoint to resume...' };
+        resumedCheckpoint = await findLatestCheckpoint(engagementPath);
+
+        if (resumedCheckpoint) {
+            yield { type: 'status', message: `Resuming from checkpoint: ${resumedCheckpoint.filename}` };
+            console.log(`[AGENT] /continue: found checkpoint ${resumedCheckpoint.filename} (${resumedCheckpoint.checkpointTimestamp})`);
+
+            // Transform the message into a resumption context
+            request = {
+                ...request,
+                message: `Resume the following task from where it was interrupted.
+
+Original task: ${resumedCheckpoint.originalTask}
+
+--- COMPLETED SO FAR ---
+${resumedCheckpoint.completedContent}
+
+--- REMAINING WORK ---
+${resumedCheckpoint.remainingContent}
+
+Continue from the remaining work section. Do NOT repeat work already completed. Build on the completed content and finish the task.`,
+            };
+        } else {
+            yield { type: 'status', message: 'No incomplete checkpoint found in working/' };
+            yield { type: 'text_delta', content: 'No incomplete checkpoint found. There is no task to resume. Start a new task instead.' };
+            yield { type: 'done', latency_ms: Math.round(performance.now() - startTime), model: '', usage: { input_tokens: 0, output_tokens: 0 }, content_blocks: [] };
+            return;
+        }
+    }
 
     // ── Automatic skill routing ───────────────────────────────────────────
     // Route task to relevant skill before analysis.
@@ -619,6 +654,17 @@ ${allAccumulatedText.includes('remain') || allAccumulatedText.includes('still ne
             yield { type: 'status', message: `Checkpoint saved: ${checkpointFile}` } as AgentEvent;
         } catch (err) {
             console.warn(`[AGENT] Failed to write checkpoint:`, (err as Error).message);
+        }
+    }
+
+    // ── Mark checkpoint complete if /continue succeeded ─────────────────
+    if (resumedCheckpoint && !hitIterationLimit) {
+        try {
+            await markCheckpointComplete(resumedCheckpoint, allAccumulatedText);
+            yield { type: 'status', message: `Checkpoint completed: ${resumedCheckpoint.filename}` } as AgentEvent;
+            console.log(`[AGENT] Checkpoint marked complete: ${resumedCheckpoint.filepath}`);
+        } catch (err) {
+            console.warn(`[AGENT] Failed to mark checkpoint complete:`, (err as Error).message);
         }
     }
 

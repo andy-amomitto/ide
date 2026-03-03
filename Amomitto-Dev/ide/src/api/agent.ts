@@ -45,8 +45,7 @@ export interface AgentRequest {
 
 // ─── System Prompt Builder ──────────────────────────────────────────────────
 
-async function buildSystemPrompt(tenantId: string, customPrompt?: string): Promise<string> {
-    let prompt = customPrompt || `You are a GRC compliance analyst agent for the Amomitto platform. You have tools to read files, search the knowledge base, list directories, and write deliverables.
+const FALLBACK_PERSONA = `You are a GRC compliance analyst agent for the Amomitto platform. You have tools to read files, search the knowledge base, list directories, and write deliverables.
 
 RULES:
 - Use tools proactively — read relevant files before answering questions about them.
@@ -64,6 +63,27 @@ RULES:
   • staging/ — vendor assessments, access reviews, third-party docs
   • investigations/ — incident investigation notes, root cause analysis`;
 
+async function buildSystemPrompt(tenantId: string, engagementPath: string, customPrompt?: string): Promise<string> {
+    // Priority: customPrompt > CLAUDE.md > fallback hardcoded persona
+    let prompt: string;
+
+    if (customPrompt) {
+        prompt = customPrompt;
+    } else if (engagementPath) {
+        // Read CLAUDE.md from engagement workspace — this IS the system prompt
+        try {
+            const claudeMd = await readFile(resolve(engagementPath, 'CLAUDE.md'), 'utf-8');
+            prompt = claudeMd;
+            console.log(`[AGENT] CLAUDE.md loaded from ${engagementPath} (${claudeMd.length} chars)`);
+        } catch {
+            console.warn(`[AGENT] CLAUDE.md not found in ${engagementPath} — using fallback persona`);
+            prompt = FALLBACK_PERSONA;
+        }
+    } else {
+        prompt = FALLBACK_PERSONA;
+    }
+
+    // Append loaded skill content (unchanged behavior)
     const loadedSkills = getLoadedSkills();
     for (const loaded of loadedSkills) {
         const skill = await getSkill(loaded.id);
@@ -75,6 +95,7 @@ RULES:
     prompt += `\n\nWhen handling a complex request that requires multiple steps, first output a brief plan in this exact JSON format on its own line:
 <plan>[{"description": "step description", "tool": "tool_name_or_null"}, ...]</plan>
 Then proceed to execute.`;
+
 
     return prompt;
 }
@@ -133,7 +154,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
 
     yield { type: 'status', message: 'Building context...' };
     console.log('[AGENT-DEBUG] Building system prompt...');
-    const systemPrompt = await buildSystemPrompt(resolvedTenantId, request.systemPrompt);
+    const systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
     console.log(`[AGENT-DEBUG] System prompt built (${systemPrompt.length} chars)`);
 
     const messages: Array<Record<string, unknown>> = [];

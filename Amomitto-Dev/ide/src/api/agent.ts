@@ -11,8 +11,9 @@
 import { basename, resolve } from 'path';
 import { readFile } from 'node:fs/promises';
 import { defaultRegistry, type ToolContext } from './tool-registry.js';
-import { getLoadedSkills } from '../skills/context.js';
+import { getLoadedSkills, loadSkill, clearContext } from '../skills/context.js';
 import { getSkill } from '../skills/discovery.js';
+import { routeTask } from '../skills/router.js';
 import { pipelineEvents } from './events.js';
 import { routeCompletionStream, type StreamEvent } from '../router/model-router.js';
 import { loadWorkspaceConfig, type WorkspaceConfig } from './workspace-config.js';
@@ -154,8 +155,45 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
 
     yield { type: 'status', message: 'Building context...' };
     console.log('[AGENT-DEBUG] Building system prompt...');
-    const systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
+    let systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
     console.log(`[AGENT-DEBUG] System prompt built (${systemPrompt.length} chars)`);
+
+    // ── Automatic skill routing ───────────────────────────────────────────
+    // Per CLAUDE.md §3: route task to relevant skill before analysis.
+    // Only on first message (no history), and only if workspace enables it.
+    if (!request.history?.length && wsConfig.auto_skill_routing) {
+        yield { type: 'status', message: 'Routing to skills...' };
+        try {
+            // Clear previous session's skills to prevent bleed
+            clearContext();
+
+            const routeResults = await routeTask(request.message, { limit: 3, minConfidence: 0.5 });
+            const topMatches = routeResults.filter(r => r.confidence >= 0.7);
+
+            if (topMatches.length > 0) {
+                // Cap at 3 skills per CLAUDE.md §3 loading rules
+                const toLoad = topMatches.slice(0, 3);
+                for (const match of toLoad) {
+                    const loadResult = await loadSkill(match.skill_id);
+                    if (loadResult?.loaded) {
+                        yield { type: 'status', message: `Loaded skill: ${match.skill_name} (${(match.confidence * 100).toFixed(0)}% confidence)` };
+                        console.log(`[AGENT] Auto-loaded skill: ${match.skill_id} (confidence: ${match.confidence})`);
+                    }
+                }
+                // Rebuild system prompt with loaded skills included
+                systemPrompt = await buildSystemPrompt(resolvedTenantId, engagementPath, request.systemPrompt);
+            } else if (routeResults.length > 0) {
+                yield { type: 'status', message: `No high-confidence skill match (best: ${routeResults[0].skill_name} at ${(routeResults[0].confidence * 100).toFixed(0)}%)` };
+                console.log(`[AGENT] No skill matched with ≥0.7 confidence. Best: ${routeResults[0].skill_id} at ${routeResults[0].confidence}`);
+            } else {
+                yield { type: 'status', message: 'No skill matched for this task' };
+                console.log('[AGENT] No skill matched for this task');
+            }
+        } catch (err) {
+            console.warn('[AGENT] Skill routing failed, continuing without:', (err as Error).message);
+            yield { type: 'status', message: 'Skill routing unavailable — continuing without' };
+        }
+    }
 
     const messages: Array<Record<string, unknown>> = [];
 

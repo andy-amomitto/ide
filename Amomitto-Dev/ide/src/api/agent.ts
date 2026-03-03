@@ -64,6 +64,35 @@ RULES:
   • staging/ — vendor assessments, access reviews, third-party docs
   • investigations/ — incident investigation notes, root cause analysis`;
 
+// ── Skill content truncation ────────────────────────────────────────────────
+// Load methodology only — stop at supporting content headings.
+// Skills retain full content in cache for routing/search.
+
+const SKILL_STOP_HEADINGS = [
+    /^## .*examples/i,
+    /^## .*anti-patterns?/i,
+    /^## .*samples?/i,
+    /^## .*appendix/i,
+    /^## .*common questions/i,
+    /^## .*common pitfalls?/i,
+    /^## .*grounding sources?/i,
+    /^## .*quick reference/i,
+    /^## .*analyst quick reference/i,
+];
+
+function truncateSkillContent(content: string): string {
+    const lines = content.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        if (SKILL_STOP_HEADINGS.some(re => re.test(lines[i]))) {
+            const truncated = lines.slice(0, i).join('\n').trimEnd();
+            console.log(`[SKILL] Truncated at line ${i} (heading: ${lines[i].trim()}). ${lines.length - i} lines dropped.`);
+            return truncated;
+        }
+    }
+    // No stop heading found — return full content
+    return content;
+}
+
 async function buildSystemPrompt(tenantId: string, engagementPath: string, customPrompt?: string): Promise<string> {
     // Priority: customPrompt > CLAUDE.md > fallback hardcoded persona
     let prompt: string;
@@ -84,12 +113,14 @@ async function buildSystemPrompt(tenantId: string, engagementPath: string, custo
         prompt = FALLBACK_PERSONA;
     }
 
-    // Append loaded skill content (unchanged behavior)
+    // Append loaded skill content — methodology only (truncated at supporting headings)
     const loadedSkills = getLoadedSkills();
     for (const loaded of loadedSkills) {
         const skill = await getSkill(loaded.id);
         if (skill) {
-            prompt += `\n\n--- SKILL: ${skill.name} ---\n${skill.content}`;
+            const methodologyContent = truncateSkillContent(skill.content);
+            prompt += `\n\n--- SKILL: ${skill.name} ---\n${methodologyContent}`;
+            console.log(`[SKILL] ${skill.name}: ${skill.content.length} chars full → ${methodologyContent.length} chars methodology`);
         }
     }
 
@@ -105,26 +136,67 @@ Then proceed to execute.`;
 
 /**
  * Load engagement context files for session start protocol.
- * Reads ENGAGEMENT.md and CLIENT_CONTEXT.md from the engagement workspace.
- * Returns formatted context string. Missing files produce a warning, not an error.
+ * Compressed format: extracts key fields only (~1.5K chars vs 26K full injection).
+ * Full files available on demand via read_file.
  */
 async function loadSessionContext(engagementPath: string): Promise<string> {
     if (!engagementPath) return '';
 
-    const files = ['CLIENT_CONTEXT.md', 'ENGAGEMENT.md'];
-    const sections: string[] = [];
+    const fields: Record<string, string> = {};
 
-    for (const filename of files) {
-        try {
-            const content = await readFile(resolve(engagementPath, filename), 'utf-8');
-            sections.push(`--- ${filename} ---\n${content}`);
-            console.log(`[SESSION] Loaded ${filename} (${content.length} chars)`);
-        } catch {
-            console.warn(`[SESSION] ${filename} not found in ${engagementPath} — continuing without it`);
-        }
+    // Parse CLIENT_CONTEXT.md for structured fields
+    try {
+        const cc = await readFile(resolve(engagementPath, 'CLIENT_CONTEXT.md'), 'utf-8');
+        const clientMatch = cc.match(/^#\s+(.+)/m);
+        if (clientMatch) fields.CLIENT = clientMatch[1].trim();
+
+        const frameworkMatch = cc.match(/(?:framework|certification|standard)[:\s]+([^\n]+)/im);
+        if (frameworkMatch) fields.FRAMEWORK = frameworkMatch[1].trim();
+
+        const contactMatch = cc.match(/(?:primary contact|point of contact|main contact)[:\s]+([^\n]+)/im);
+        if (contactMatch) fields.CONTACTS = contactMatch[1].trim();
+
+        console.log(`[SESSION] CLIENT_CONTEXT.md parsed (${cc.length} → compressed)`);
+    } catch {
+        console.warn(`[SESSION] CLIENT_CONTEXT.md not found — continuing without it`);
     }
 
-    return sections.join('\n\n');
+    // Parse ENGAGEMENT.md for status, priorities, blockers
+    try {
+        const eng = await readFile(resolve(engagementPath, 'ENGAGEMENT.md'), 'utf-8');
+
+        const phaseMatch = eng.match(/(?:status|phase|stage)[:\s]+([^\n]+)/im);
+        if (phaseMatch) fields.PHASE = phaseMatch[1].trim();
+
+        // Extract priorities — look for a priorities section and grab first 3 bullet items
+        const prioritiesMatch = eng.match(/(?:priorities|current priorities|top priorities)[:\s]*\n((?:\s*[-*]\s+[^\n]+\n?){1,3})/im);
+        if (prioritiesMatch) {
+            const items = prioritiesMatch[1].trim().split('\n').slice(0, 3).map(l => l.replace(/^\s*[-*]\s+/, '').trim()).filter(Boolean);
+            fields.PRIORITIES = items.join(' | ');
+        }
+
+        // Extract blockers
+        const blockerMatch = eng.match(/(?:blockers?|blocked on|blocking)[:\s]*\n((?:\s*[-*]\s+[^\n]+\n?){1,5})/im);
+        if (blockerMatch) {
+            const items = blockerMatch[1].trim().split('\n').map(l => l.replace(/^\s*[-*]\s+/, '').trim()).filter(Boolean);
+            fields.BLOCKERS = items.join(' | ');
+        }
+
+        console.log(`[SESSION] ENGAGEMENT.md parsed (${eng.length} → compressed)`);
+    } catch {
+        console.warn(`[SESSION] ENGAGEMENT.md not found — continuing without it`);
+    }
+
+    if (Object.keys(fields).length === 0) return '';
+
+    // Build compressed summary
+    let summary = 'SESSION CONTEXT (compressed — use read_file for full details):\n';
+    for (const [key, value] of Object.entries(fields)) {
+        summary += `${key}: ${value}\n`;
+    }
+
+    console.log(`[SESSION] Compressed context: ${summary.length} chars`);
+    return summary;
 }
 
 // ─── Complexity Detection ───────────────────────────────────────────────────

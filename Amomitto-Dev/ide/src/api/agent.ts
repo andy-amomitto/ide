@@ -30,7 +30,7 @@ export type AgentEvent =
     | { type: 'plan'; steps: Array<{ description: string; tool?: string }> }
     | { type: 'approval_required'; id: string; tool: string; args: Record<string, unknown>; description: string }
     | { type: 'artifact'; id: string; kind: string; filename: string; content: string; framework?: string; controls?: string[] }
-    | { type: 'done'; latency_ms: number; model: string; usage: { input_tokens: number; output_tokens: number }; content_blocks: Array<Record<string, unknown>> }
+    | { type: 'done'; latency_ms: number; model: string; usage: { input_tokens: number; output_tokens: number }; content_blocks: Array<Record<string, unknown>>; context_breakdown?: Record<string, number> }
     | { type: 'error'; message: string };
 
 export interface AgentRequest {
@@ -141,6 +141,7 @@ function needsThinking(message: string): boolean {
 // ─── Agent Loop ─────────────────────────────────────────────────────────────
 
 const DEFAULT_MAX_ITERATIONS = 20;
+const TOOL_RESULT_MAX_CHARS = 4096; // 4KB max per tool result in conversation history
 
 export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEvent> {
     const startTime = performance.now();
@@ -253,6 +254,7 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     const totalUsage = { input_tokens: 0, output_tokens: 0 };
     let finalModel = '';
     const contentBlocks: Array<Record<string, unknown>> = [];
+    let toolResultCharsTotal = 0;  // Instrumentation: track total tool result chars
 
     // ── Agent loop ────────────────────────────────────────────────────────
     const maxIterations = wsConfig.max_iterations || DEFAULT_MAX_ITERATIONS;
@@ -478,8 +480,15 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
                 message: `${tc.name} completed (${duration}ms)`,
             });
 
-            toolResults.push({ type: 'tool_result', tool_use_id: tc.id, content: output.content });
+            // Truncate tool results in conversation history to cap token growth
+            const fullContent = output.content;
+            const truncatedContent = fullContent.length > TOOL_RESULT_MAX_CHARS
+                ? fullContent.slice(0, TOOL_RESULT_MAX_CHARS) + `\n\n[TRUNCATED — ${fullContent.length - TOOL_RESULT_MAX_CHARS} chars omitted]`
+                : fullContent;
+
+            toolResults.push({ type: 'tool_result', tool_use_id: tc.id, content: truncatedContent });
             contentBlocks.push({ type: 'tool_result', tool_use_id: tc.id, content: output.content });
+            toolResultCharsTotal += fullContent.length;
         }
 
         messages.push({ role: 'user', content: toolResults });
@@ -493,11 +502,22 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
         message: `Agent completed (${latencyMs}ms, ${totalUsage.input_tokens + totalUsage.output_tokens} tokens)`,
     });
 
+    // ── Token instrumentation ─────────────────────────────────────────────
+    const contextBreakdown = {
+        systemPromptChars: systemPrompt.length,
+        toolResultCharsTotal,
+        messagesCount: messages.length,
+        estimatedContextChars: systemPrompt.length + JSON.stringify(messages).length,
+    };
+    console.log(`[TOKENS] Context breakdown: systemPrompt=${contextBreakdown.systemPromptChars} chars, toolResults=${toolResultCharsTotal} chars (raw), messages=${messages.length} turns, estimatedTotal=${contextBreakdown.estimatedContextChars} chars`);
+    console.log(`[TOKENS] API usage: input=${totalUsage.input_tokens}, output=${totalUsage.output_tokens}, total=${totalUsage.input_tokens + totalUsage.output_tokens}`);
+
     yield {
         type: 'done',
         latency_ms: latencyMs,
         model: finalModel,
         usage: totalUsage,
         content_blocks: contentBlocks,
+        context_breakdown: contextBreakdown,
     };
 }

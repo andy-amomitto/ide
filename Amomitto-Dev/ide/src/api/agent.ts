@@ -8,7 +8,8 @@
  *   4. Plan detection and artifact extraction
  */
 
-import { basename } from 'path';
+import { basename, resolve } from 'path';
+import { readFile } from 'node:fs/promises';
 import { defaultRegistry, type ToolContext } from './tool-registry.js';
 import { getLoadedSkills } from '../skills/context.js';
 import { getSkill } from '../skills/discovery.js';
@@ -78,6 +79,32 @@ Then proceed to execute.`;
     return prompt;
 }
 
+// ─── Session Context Loader ─────────────────────────────────────────────────
+
+/**
+ * Load engagement context files for session start protocol.
+ * Reads ENGAGEMENT.md and CLIENT_CONTEXT.md from the engagement workspace.
+ * Returns formatted context string. Missing files produce a warning, not an error.
+ */
+async function loadSessionContext(engagementPath: string): Promise<string> {
+    if (!engagementPath) return '';
+
+    const files = ['CLIENT_CONTEXT.md', 'ENGAGEMENT.md'];
+    const sections: string[] = [];
+
+    for (const filename of files) {
+        try {
+            const content = await readFile(resolve(engagementPath, filename), 'utf-8');
+            sections.push(`--- ${filename} ---\n${content}`);
+            console.log(`[SESSION] Loaded ${filename} (${content.length} chars)`);
+        } catch {
+            console.warn(`[SESSION] ${filename} not found in ${engagementPath} — continuing without it`);
+        }
+    }
+
+    return sections.join('\n\n');
+}
+
 // ─── Complexity Detection ───────────────────────────────────────────────────
 
 function needsThinking(message: string): boolean {
@@ -110,6 +137,19 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     console.log(`[AGENT-DEBUG] System prompt built (${systemPrompt.length} chars)`);
 
     const messages: Array<Record<string, unknown>> = [];
+
+    // ── Session start protocol — inject engagement context ────────────────
+    // Per Command Center directive: context goes AFTER system prompt (CLAUDE.md)
+    // but BEFORE the first user message. Injected as conversation context,
+    // not baked into the system prompt.
+    if (!request.history?.length && engagementPath) {
+        const sessionContext = await loadSessionContext(engagementPath);
+        if (sessionContext) {
+            messages.push({ role: 'user', content: `Here is the current engagement context:\n\n${sessionContext}\n\nAcknowledge you have this context and wait for my task.` });
+            messages.push({ role: 'assistant', content: 'Understood. I have the engagement context loaded — client details, current phase, priorities, and blockers. Ready for your task.' });
+            yield { type: 'status', message: 'Session context loaded (ENGAGEMENT.md + CLIENT_CONTEXT.md)' };
+        }
+    }
 
     if (request.history) {
         for (const h of request.history) {

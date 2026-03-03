@@ -13,6 +13,7 @@ export interface WorkspaceConfig {
     client_name: string;
     framework: string;
     auto_skill_routing: boolean;
+    max_iterations: number;
     bookmarks: Array<{ name: string; url: string }>;
 }
 
@@ -21,6 +22,7 @@ const DEFAULT_CONFIG: WorkspaceConfig = {
     client_name: 'Unknown Client',
     framework: 'general',
     auto_skill_routing: true,
+    max_iterations: 20,
     bookmarks: [],
 };
 
@@ -106,6 +108,9 @@ function parseWorkspaceYaml(raw: string): WorkspaceConfig {
                 break;
             case 'auto_skill_routing':
                 config.auto_skill_routing = value === 'true';
+                break;
+            case 'max_iterations':
+                config.max_iterations = parseInt(value, 10) || 20;
                 break;
         }
     }

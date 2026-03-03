@@ -140,7 +140,7 @@ function needsThinking(message: string): boolean {
 
 // ─── Agent Loop ─────────────────────────────────────────────────────────────
 
-const MAX_ITERATIONS = 10;
+const DEFAULT_MAX_ITERATIONS = 20;
 
 export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEvent> {
     const startTime = performance.now();
@@ -234,7 +234,8 @@ export async function* runAgent(request: AgentRequest): AsyncGenerator<AgentEven
     const contentBlocks: Array<Record<string, unknown>> = [];
 
     // ── Agent loop ────────────────────────────────────────────────────────
-    for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
+    const maxIterations = wsConfig.max_iterations || DEFAULT_MAX_ITERATIONS;
+    for (let iteration = 0; iteration < maxIterations; iteration++) {
         console.log(`[AGENT-DEBUG] ── iteration ${iteration} ──`);
         yield { type: 'status', message: iteration === 0 ? 'Thinking...' : `Processing (step ${iteration + 1})...` };
 

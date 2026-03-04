@@ -17,6 +17,13 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { createAccessAuditor, type AccessAuditor } from './access-audit.js';
+import { createSessionLogger, type SessionLogger } from './session-logger.js';
+
+// Bundled context for mapSdkMessage — avoids growing parameter list
+interface SessionContext {
+    auditor: AccessAuditor;
+    logger: SessionLogger;
+}
 
 // ── Approved Tool Permission List ────────────────────────────────────────────
 // NOTE: allowedTools = auto-approve (skip permission prompts)
@@ -92,6 +99,8 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
 
     let turnCount = 0;
     const auditor = createAccessAuditor(engagementPath);
+    const logger = createSessionLogger(engagementPath, message, maxTurns || 20);
+    const ctx: SessionContext = { auditor, logger };
 
     try {
         const sdkQuery = query({
@@ -114,7 +123,7 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
 
         for await (const msg of sdkQuery) {
             // Map SDK message types to IDE SSE events
-            const events = mapSdkMessage(msg, turnCount, auditor);
+            const events = mapSdkMessage(msg, turnCount, ctx);
             for (const event of events) {
                 yield event;
                 // Track turn count from assistant messages
@@ -132,7 +141,8 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
 
 // ── SDK Message → SSE Event Mapper ───────────────────────────────────────────
 
-function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAuditor): ClaudeEvent[] {
+function mapSdkMessage(msg: SDKMessage, turnCount: number, ctx: SessionContext): ClaudeEvent[] {
+    const { auditor, logger } = ctx;
     const events: ClaudeEvent[] = [];
 
     switch (msg.type) {
@@ -143,11 +153,13 @@ function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAudito
                 events.push({ type: 'status', message: `Workspace: ${sys.cwd}` });
                 if (sys.model) {
                     events.push({ type: 'status', message: `Model: ${sys.model}` });
+                    logger.recordModel(sys.model);
                 }
                 // Report loaded skills
                 if (sys.skills && sys.skills.length > 0) {
                     for (const skill of sys.skills) {
                         events.push({ type: 'status', message: `Loaded skill: ${skill}` });
+                        logger.recordSkill(skill);
                     }
                 }
             } else if (sys.subtype === 'status') {
@@ -166,8 +178,9 @@ function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAudito
                     if (block.type === 'text') {
                         events.push({ type: 'text_delta', content: block.text });
                     } else if (block.type === 'tool_use') {
-                        // Audit file access (detection only — prevention is in buildAllowedTools)
                         const args = (block.input as Record<string, unknown>) || {};
+
+                        // Audit file access (detection only — prevention is in buildAllowedTools)
                         const outOfBounds = auditor.logAccess(block.name, args);
                         if (outOfBounds) {
                             events.push({
@@ -175,6 +188,9 @@ function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAudito
                                 message: 'Agent accessed file outside engagement directory',
                             });
                         }
+
+                        // Session logging
+                        logger.recordToolCall(block.name, args);
 
                         events.push({
                             type: 'tool_call',
@@ -193,8 +209,8 @@ function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAudito
 
         case 'result': {
             const result = msg as any;
-            events.push({
-                type: 'done',
+            const doneEvent = {
+                type: 'done' as const,
                 session_id: result.session_id || '',
                 cost_usd: result.total_cost_usd || 0,
                 duration_ms: result.duration_ms || 0,
@@ -205,7 +221,20 @@ function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAudito
                     output_tokens: result.usage?.output_tokens || 0,
                 },
                 incomplete: result.subtype !== 'success',
+            };
+
+            // Finalize session log + cost ledger
+            logger.finalize({
+                session_id: doneEvent.session_id,
+                cost_usd: doneEvent.cost_usd,
+                duration_ms: doneEvent.duration_ms,
+                num_turns: doneEvent.num_turns,
+                input_tokens: doneEvent.usage.input_tokens,
+                output_tokens: doneEvent.usage.output_tokens,
+                completed: !doneEvent.incomplete,
             });
+
+            events.push(doneEvent);
             break;
         }
 

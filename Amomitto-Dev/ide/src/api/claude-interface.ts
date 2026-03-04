@@ -88,8 +88,11 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
                 settingSources: ['project'],  // Load CLAUDE.md + .claude/skills
                 model: model || undefined,
                 maxTurns: maxTurns || undefined,
-                sessionId: sessionId || undefined,
-                continue: continueSession || false,
+                // Session resumption:
+                // - resume: specific session by ID (when client provides session_id)
+                // - continue: most recent session in cwd (when /continue without session_id)
+                ...(sessionId ? { resume: sessionId } : {}),
+                ...(continueSession && !sessionId ? { continue: true } : {}),
             },
         });
 

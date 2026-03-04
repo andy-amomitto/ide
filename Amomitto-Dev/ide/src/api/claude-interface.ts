@@ -16,21 +16,35 @@
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createAccessAuditor, type AccessAuditor } from './access-audit.js';
 
 // ── Approved Tool Permission List ────────────────────────────────────────────
 // NOTE: allowedTools = auto-approve (skip permission prompts)
 //       disallowedTools = hard deny (tool is unavailable)
+//
+// SECURITY: Read, Grep, Glob are scoped to the engagement directory.
+// This is a client data isolation requirement — the agent must never
+// access files outside the active engagement.
 
-const ALLOWED_TOOLS = [
-    // Read-only (unrestricted)
-    'Read', 'Grep', 'Glob', 'LS',
-    // Write (path-restricted to approved output directories)
-    'Write(working/*)', 'Write(staging/*)',
-    'Write(deliverables/*)', 'Write(evidence/*)',
-    // Edit (path-restricted to draft directories only)
-    'Edit(working/*)', 'Edit(staging/*)',
-    'MultiEdit(working/*)', 'MultiEdit(staging/*)',
-];
+function buildAllowedTools(engagementPath: string): string[] {
+    return [
+        // Read-only (scoped to engagement directory)
+        `Read(${engagementPath}/*)`,
+        `Grep(${engagementPath}/*)`,
+        `Glob(${engagementPath}/*)`,
+        'LS',
+        // Write (scoped to approved output directories)
+        `Write(${engagementPath}/working/*)`,
+        `Write(${engagementPath}/staging/*)`,
+        `Write(${engagementPath}/deliverables/*)`,
+        `Write(${engagementPath}/evidence/*)`,
+        // Edit (scoped to draft directories only)
+        `Edit(${engagementPath}/working/*)`,
+        `Edit(${engagementPath}/staging/*)`,
+        `MultiEdit(${engagementPath}/working/*)`,
+        `MultiEdit(${engagementPath}/staging/*)`,
+    ];
+}
 
 const DISALLOWED_TOOLS = [
     'Bash', 'WebFetch', 'WebSearch', 'TodoWrite',
@@ -43,6 +57,7 @@ export type ClaudeEvent =
     | { type: 'status'; message: string }
     | { type: 'text_delta'; content: string }
     | { type: 'tool_call'; tool: string; args?: Record<string, unknown> }
+    | { type: 'warning'; message: string }
     | { type: 'done'; session_id: string; cost_usd: number; duration_ms: number; num_turns: number; model: string; usage: { input_tokens: number; output_tokens: number }; incomplete: boolean }
     | { type: 'error'; message: string };
 
@@ -76,13 +91,14 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
     } = opts;
 
     let turnCount = 0;
+    const auditor = createAccessAuditor(engagementPath);
 
     try {
         const sdkQuery = query({
             prompt: message,
             options: {
                 cwd: engagementPath,
-                allowedTools: ALLOWED_TOOLS,
+                allowedTools: buildAllowedTools(engagementPath),
                 disallowedTools: DISALLOWED_TOOLS,
                 permissionMode: 'acceptEdits',
                 settingSources: ['project'],  // Load CLAUDE.md + .claude/skills
@@ -98,7 +114,7 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
 
         for await (const msg of sdkQuery) {
             // Map SDK message types to IDE SSE events
-            const events = mapSdkMessage(msg, turnCount);
+            const events = mapSdkMessage(msg, turnCount, auditor);
             for (const event of events) {
                 yield event;
                 // Track turn count from assistant messages
@@ -109,12 +125,14 @@ export async function* runClaudeAgent(opts: ClaudeInterfaceOptions): AsyncGenera
         }
     } catch (err) {
         yield { type: 'error', message: (err as Error).message };
+    } finally {
+        auditor.close();
     }
 }
 
 // ── SDK Message → SSE Event Mapper ───────────────────────────────────────────
 
-function mapSdkMessage(msg: SDKMessage, turnCount: number): ClaudeEvent[] {
+function mapSdkMessage(msg: SDKMessage, turnCount: number, auditor: AccessAuditor): ClaudeEvent[] {
     const events: ClaudeEvent[] = [];
 
     switch (msg.type) {
@@ -148,10 +166,20 @@ function mapSdkMessage(msg: SDKMessage, turnCount: number): ClaudeEvent[] {
                     if (block.type === 'text') {
                         events.push({ type: 'text_delta', content: block.text });
                     } else if (block.type === 'tool_use') {
+                        // Audit file access (detection only — prevention is in buildAllowedTools)
+                        const args = (block.input as Record<string, unknown>) || {};
+                        const outOfBounds = auditor.logAccess(block.name, args);
+                        if (outOfBounds) {
+                            events.push({
+                                type: 'warning',
+                                message: 'Agent accessed file outside engagement directory',
+                            });
+                        }
+
                         events.push({
                             type: 'tool_call',
                             tool: block.name,
-                            args: block.input as Record<string, unknown>,
+                            args,
                         });
                         events.push({
                             type: 'status',

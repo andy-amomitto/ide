@@ -293,11 +293,13 @@ app.post('/chat', async (request) => {
 
 // ─── Streaming Agent Chat ───────────────────────────────────────────────────
 
-import { runAgent, type AgentEvent } from './agent.js';
+// Legacy agent loop — kept for rollback but no longer in execution path
+// import { runAgent, type AgentEvent } from './agent.js';
+import { runClaudeAgent, type ClaudeEvent } from './claude-interface.js';
 import { loadWorkspaceConfig } from './workspace-config.js';
 
 app.post('/chat/stream', async (request, reply) => {
-    const { message, tenant_id, conversation_id, thinking, attached_files, engagement_path, history } = request.body as {
+    const { message, tenant_id, conversation_id, thinking, attached_files, engagement_path, history, session_id } = request.body as {
         message: string;
         tenant_id?: string;
         conversation_id?: string;
@@ -305,6 +307,7 @@ app.post('/chat/stream', async (request, reply) => {
         attached_files?: Array<{ path: string; content: string }>;
         engagement_path?: string;
         history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        session_id?: string;
     };
 
     if (!message) {
@@ -337,54 +340,31 @@ app.post('/chat/stream', async (request, reply) => {
     // Send conversation_id first
     reply.raw.write(`data: ${JSON.stringify({ type: 'init', conversation_id: conversationId })}\n\n`);
 
+    // Detect /continue command
+    const isContinue = message.trim().toLowerCase() === '/continue';
+
     // Collect full text for DB save
     let fullReply = '';
-    let thinkingText = '';
     let latencyMs = 0;
     let model = '';
-    let contentBlocks: Array<Record<string, unknown>> = [];
-
-    let pendingApprovalId = '';
 
     try {
-        for await (const event of runAgent({
-            message,
-            tenantId,
-            thinking,
-            history,
-            attachedFiles: attached_files,
-            engagementPath: engagement_path,
-            approvalCallback: async () => {
-                const timeout = 60_000;
-                const interval = 500;
-                let elapsed = 0;
-                while (elapsed < timeout) {
-                    const decision = pendingApprovals.get(pendingApprovalId);
-                    if (decision) {
-                        pendingApprovals.delete(pendingApprovalId);
-                        return decision.approved;
-                    }
-                    await new Promise(r => setTimeout(r, interval));
-                    elapsed += interval;
-                }
-                return false;
-            },
+        for await (const event of runClaudeAgent({
+            message: isContinue ? 'Continue from the previous session.' : message,
+            engagementPath: engagement_path || process.cwd(),
+            sessionId: session_id || undefined,
+            continueSession: isContinue,
+            maxTurns: wsConfig?.max_iterations || undefined,
+            model: wsConfig ? undefined : undefined,  // Use SDK default
         })) {
-            // Capture approval ID before the callback polls for it
-            if (event.type === 'approval_required') {
-                pendingApprovalId = event.id;
-            }
-
             // Stream each event
             reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
 
             // Accumulate for DB
             if (event.type === 'text_delta') fullReply += event.content;
-            if (event.type === 'thinking') thinkingText += event.content;
             if (event.type === 'done') {
-                latencyMs = event.latency_ms;
+                latencyMs = event.duration_ms;
                 model = event.model;
-                contentBlocks = event.content_blocks || [];
             }
         }
     } catch (err) {
@@ -398,8 +378,6 @@ app.post('/chat/stream', async (request, reply) => {
             conversationId,
             role: 'assistant',
             content: fullReply,
-            contentBlocks: contentBlocks.length > 0 ? contentBlocks as any : undefined,
-            thinking: thinkingText || undefined,
             latencyMs,
             model,
         });

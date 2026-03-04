@@ -393,36 +393,62 @@ Continue from the remaining work section. Do NOT repeat work already completed. 
         // ── History windowing ────────────────────────────────────────────
         // Cap messages sent to model at last N turns (configurable).
         // Full messages array preserved for checkpoint content.
+        // CRITICAL: Anthropic API requires tool_use/tool_result pairing.
+        // Messages are dropped in assistant+user pairs to avoid orphaned tool_results.
         // Preserve any turn containing checkpoint references regardless of age.
         const historyWindow = wsConfig.history_window || 6;
         let windowedMessages = messages;
         if (messages.length > historyWindow) {
-            // Find checkpoint-referenced turns to preserve
-            const preserved: Array<Record<string, unknown>> = [];
-            const droppable: Array<Record<string, unknown>> = [];
-            const cutoff = messages.length - historyWindow;
+            // Group messages into logical pairs for safe dropping
+            // Pattern: [user, assistant, user(tool_results), assistant, user(tool_results), ...]
+            // We keep the LAST historyWindow messages, but ensure we never split
+            // an assistant(tool_use) from its following user(tool_result)
 
-            for (let i = 0; i < messages.length; i++) {
+            // Find a safe cutoff point — must not split a tool_use/tool_result pair
+            let cutoff = messages.length - historyWindow;
+
+            // Walk forward from cutoff to find a safe split point
+            // Safe = the message at cutoff is NOT a user message containing tool_results
+            // (because that would mean we dropped its preceding assistant with tool_use)
+            while (cutoff > 0 && cutoff < messages.length) {
+                const msg = messages[cutoff];
+                const content = msg.content;
+                // If this is a user message with tool_result content, it needs its preceding assistant
+                const hasToolResult = Array.isArray(content) &&
+                    (content as any[]).some((block: any) => block.type === 'tool_result');
+                if (hasToolResult) {
+                    cutoff--; // Include the preceding assistant message too
+                } else {
+                    break;
+                }
+            }
+
+            // Separate preserved checkpoint turns from droppable turns
+            const preserved: Array<Record<string, unknown>> = [];
+            let droppedCount = 0;
+
+            for (let i = 0; i < cutoff; i++) {
                 const content = typeof messages[i].content === 'string'
                     ? messages[i].content as string
                     : JSON.stringify(messages[i].content);
                 const isCheckpointRef = content.includes('[INCOMPLETE') || content.includes('/continue');
 
-                if (i < cutoff && !isCheckpointRef) {
-                    droppable.push(messages[i]);
-                } else if (i < cutoff && isCheckpointRef) {
+                if (isCheckpointRef) {
                     preserved.push(messages[i]);
+                } else {
+                    droppedCount++;
                 }
             }
 
             const recentTurns = messages.slice(cutoff);
             windowedMessages = [...preserved, ...recentTurns];
 
-            if (droppable.length > 0 && iteration === 1) {
-                // Only yield on first windowing occurrence to avoid spam
-                yield { type: 'status', message: `History windowed: retaining last ${historyWindow} turns (dropped ${droppable.length})` };
+            if (droppedCount > 0 && iteration === 1) {
+                yield { type: 'status', message: `History windowed: retaining last ${historyWindow} turns (dropped ${droppedCount})` };
             }
-            console.log(`[AGENT-DEBUG] History windowed: ${messages.length} → ${windowedMessages.length} messages (kept ${preserved.length} checkpoint refs)`);
+            if (droppedCount > 0) {
+                console.log(`[AGENT-DEBUG] History windowed: ${messages.length} → ${windowedMessages.length} messages (dropped ${droppedCount}, kept ${preserved.length} checkpoint refs)`);
+            }
         }
 
         const tools = defaultRegistry.listForLLM();

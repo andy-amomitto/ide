@@ -390,11 +390,46 @@ Continue from the remaining work section. Do NOT repeat work already completed. 
         const useThinking = request.thinking && needsThinking(request.message);
         console.log(`[AGENT-DEBUG] useThinking=${useThinking}, messages=${messages.length}`);
 
+        // ── History windowing ────────────────────────────────────────────
+        // Cap messages sent to model at last N turns (configurable).
+        // Full messages array preserved for checkpoint content.
+        // Preserve any turn containing checkpoint references regardless of age.
+        const historyWindow = wsConfig.history_window || 6;
+        let windowedMessages = messages;
+        if (messages.length > historyWindow) {
+            // Find checkpoint-referenced turns to preserve
+            const preserved: Array<Record<string, unknown>> = [];
+            const droppable: Array<Record<string, unknown>> = [];
+            const cutoff = messages.length - historyWindow;
+
+            for (let i = 0; i < messages.length; i++) {
+                const content = typeof messages[i].content === 'string'
+                    ? messages[i].content as string
+                    : JSON.stringify(messages[i].content);
+                const isCheckpointRef = content.includes('[INCOMPLETE') || content.includes('/continue');
+
+                if (i < cutoff && !isCheckpointRef) {
+                    droppable.push(messages[i]);
+                } else if (i < cutoff && isCheckpointRef) {
+                    preserved.push(messages[i]);
+                }
+            }
+
+            const recentTurns = messages.slice(cutoff);
+            windowedMessages = [...preserved, ...recentTurns];
+
+            if (droppable.length > 0 && iteration === 1) {
+                // Only yield on first windowing occurrence to avoid spam
+                yield { type: 'status', message: `History windowed: retaining last ${historyWindow} turns (dropped ${droppable.length})` };
+            }
+            console.log(`[AGENT-DEBUG] History windowed: ${messages.length} → ${windowedMessages.length} messages (kept ${preserved.length} checkpoint refs)`);
+        }
+
         const tools = defaultRegistry.listForLLM();
         console.log(`[AGENT-DEBUG] tools: ${tools.length} available: [${tools.map((t: any) => t.name).join(', ')}]`);
 
         const streamRequest = {
-            messages: messages as any,
+            messages: windowedMessages as any,
             task: 'retrieval_synthesis' as const,
             tenantId: request.tenantId,
             systemPrompt,

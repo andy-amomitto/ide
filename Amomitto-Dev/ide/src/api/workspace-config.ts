@@ -14,6 +14,7 @@ export interface WorkspaceConfig {
     framework: string;
     auto_skill_routing: boolean;
     max_iterations: number;
+    history_window: number;
     bookmarks: Array<{ name: string; url: string }>;
 }
 
@@ -23,6 +24,7 @@ const DEFAULT_CONFIG: WorkspaceConfig = {
     framework: 'general',
     auto_skill_routing: true,
     max_iterations: 20,
+    history_window: 6,
     bookmarks: [],
 };
 
@@ -111,6 +113,9 @@ function parseWorkspaceYaml(raw: string): WorkspaceConfig {
                 break;
             case 'max_iterations':
                 config.max_iterations = parseInt(value, 10) || 20;
+                break;
+            case 'history_window':
+                config.history_window = parseInt(value, 10) || 6;
                 break;
         }
     }

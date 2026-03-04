@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Panel, Group, Separator } from 'react-resizable-panels';
 import { api, type Manifest } from './api';
+import { type SessionCost, emptySessionCost, accumulateCost } from './costCalculator';
+import { initAnalytics, trackAppOpened, trackEngagementSwitched, trackPanelOpened } from './analytics';
 import WorkspaceBar from './components/WorkspaceBar';
 import WorkspacePicker from './components/WorkspacePicker';
 import SkillsPanel from './components/SkillsPanel';
@@ -42,10 +44,29 @@ export default function App() {
     const [contextBanner, setContextBanner] = useState<string | null>(null);
     const [chatReference, setChatReference] = useState<ChatReference | null>(null);
     const [showBrowser, setShowBrowser] = useState(false);
-    const [engagements, setEngagements] = useState<EngagementInfo[]>([]);
-    const [integrationConfigs, setIntegrationConfigs] = useState<IntegrationConfig[]>([]);
-    const [integrationManifest, setIntegrationManifest] = useState<SyncManifest | null>(null);
+    const [browserUrl, setBrowserUrl] = useState<string | undefined>(undefined);
+    const [engagements, setEngagements] = useState<any[]>([]);
+    const [integrationConfigs, setIntegrationConfigs] = useState<any[]>([]);
+    const [integrationManifest, setIntegrationManifest] = useState<any>(null);
     const [integrationPanelOpen, setIntegrationPanelOpen] = useState(false);
+    const [sessionCost, setSessionCost] = useState<SessionCost>(emptySessionCost());
+    const [monthlyCost, setMonthlyCost] = useState<{ totalCost: number; callCount: number; totalInputTokens: number; totalOutputTokens: number; byModel: Record<string, { cost: number; calls: number }> } | null>(null);
+
+    // Load monthly cost on mount + init analytics
+    useEffect(() => {
+        api.getUsage().then(u => setMonthlyCost(u)).catch(() => { });
+        initAnalytics();
+        trackAppOpened('0.1.0');
+    }, []);
+
+    const handleCostUpdate = useCallback((model: string, inputTokens: number, outputTokens: number, costUsd: number) => {
+        console.log('[COST-DEBUG] handleCostUpdate called:', { model, inputTokens, outputTokens, costUsd });
+        setSessionCost(prev => accumulateCost(prev, model, inputTokens, outputTokens, costUsd));
+        // Persist to backend
+        api.recordUsage(model, inputTokens, outputTokens, costUsd).then(() => {
+            api.getUsage().then(u => setMonthlyCost(u)).catch(() => { });
+        }).catch((err) => { console.error('[COST-DEBUG] recordUsage error:', err); });
+    }, []);
 
     // Discover engagement repos on mount and periodically (catches new repos mid-session)
     const refreshEngagements = useCallback(async () => {
@@ -158,7 +179,13 @@ export default function App() {
         } catch {
             // Manifest failure should NOT set backend offline
         }
-    }, []);
+        // Also rescan the folder tree so file moves/renames/creates show up
+        if (workspace.engagement_path) {
+            window.electronAPI?.scanEngagementFolder(workspace.engagement_path)
+                .then(tree => setFolderTree(tree || []))
+                .catch(() => { });
+        }
+    }, [workspace.engagement_path]);
 
     // Poll health + manifest every 5s independently
     useEffect(() => {
@@ -209,6 +236,9 @@ export default function App() {
                 await api.clearContext();
                 refreshManifest();
             } catch { /* Non-blocking */ }
+
+            // Analytics: engagement switched (hashed ID only)
+            trackEngagementSwitched(info.engagement_path);
 
         } catch (err) {
             console.error('Workspace switch failed:', err);
@@ -279,6 +309,7 @@ export default function App() {
                                 <BrowserTab
                                     tenantId={workspace.tenant_id}
                                     bookmarks={workspace.bookmarks || []}
+                                    initialUrl={browserUrl}
                                 />
                             ) : (
                                 <DocumentCanvas
@@ -288,6 +319,10 @@ export default function App() {
                                     onRefresh={refreshManifest}
                                     onSendMessage={(msg) => setPendingMessage(msg)}
                                     onChatReference={(ref) => setChatReference(ref)}
+                                    onOpenInBrowser={(url) => {
+                                        setBrowserUrl(url);
+                                        setShowBrowser(true);
+                                    }}
                                     clientName={workspace.client_name}
                                     framework={workspace.framework}
                                     engagementPath={workspace.engagement_path}
@@ -309,6 +344,7 @@ export default function App() {
                                 chatReference={chatReference}
                                 onChatReferenceConsumed={() => setChatReference(null)}
                                 folderTree={folderTree}
+                                onCostUpdate={handleCostUpdate}
                             />
                         </Panel>
                     </Group>
@@ -318,11 +354,13 @@ export default function App() {
                 <ManifestBar
                     manifest={manifest}
                     engagementPath={workspace.engagement_path}
+                    sessionCost={sessionCost}
+                    monthlyCost={monthlyCost}
                     onClear={async () => {
                         await api.clearContext();
                         refreshManifest();
                     }}
-                    onOpenIntegrationPanel={() => setIntegrationPanelOpen(true)}
+                    onOpenIntegrationPanel={() => { setIntegrationPanelOpen(true); trackPanelOpened('integrations'); }}
                 />
 
                 {/* Workspace Picker Modal */}

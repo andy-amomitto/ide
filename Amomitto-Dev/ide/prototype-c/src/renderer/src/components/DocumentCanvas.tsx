@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { api, type Manifest } from '../api';
+import { trackDocumentViewed, trackSkillManuallyLoaded } from '../analytics';
 import DocumentViewer, { type ChatReference } from './DocumentViewer';
 import PolicyPicker from './PolicyPicker';
 import AnalystDashboard from './AnalystDashboard';
@@ -11,12 +12,13 @@ interface Props {
     onRefresh: () => void;
     onSendMessage?: (msg: string) => void;
     onChatReference?: (ref: ChatReference) => void;
+    onOpenInBrowser?: (url: string) => void;
     clientName?: string;
     framework?: string;
     engagementPath?: string;
 }
 
-export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh, onSendMessage, onChatReference, clientName = 'Serval', framework = 'soc2', engagementPath }: Props) {
+export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh, onSendMessage, onChatReference, onOpenInBrowser, clientName = 'Serval', framework = 'soc2', engagementPath }: Props) {
     const [policyPickerOpen, setPolicyPickerOpen] = useState(false);
 
     const handlePolicySelect = async (policyType: string) => {
@@ -25,6 +27,7 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
         if (policy) {
             await api.loadSkill(policy.id);
             onRefresh();
+            if (engagementPath) trackSkillManuallyLoaded(policy.id, engagementPath);
         }
         const labels: Record<string, string> = {
             'access-control': 'Access Control',
@@ -45,6 +48,7 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
                     onRefresh={onRefresh}
                     onSendMessage={onSendMessage}
                     onSelectDoc={(doc) => onSelectDoc(doc)}
+                    onOpenInBrowser={onOpenInBrowser}
                     clientName={clientName}
                     framework={framework}
                     engagementPath={engagementPath}
@@ -57,6 +61,14 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
             </>
         );
     }
+
+    // Track document view (extension only — no file path)
+    useEffect(() => {
+        if (selectedDoc && engagementPath) {
+            const ext = selectedDoc.split('.').pop() || 'unknown';
+            trackDocumentViewed(ext, engagementPath);
+        }
+    }, [selectedDoc, engagementPath]);
 
     // Document view — DocumentViewer with tab bar
     return (

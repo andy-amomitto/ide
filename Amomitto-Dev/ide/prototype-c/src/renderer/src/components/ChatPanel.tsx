@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, type Manifest, type AgentEvent } from '../api';
+import { trackChatMessageSent, trackChatInterrupted, trackContinueTriggered } from '../analytics';
 import ActivityLog from './ActivityLog';
 import PromptTemplates from './PromptTemplates';
 import SaveCard from './SaveCard';
@@ -286,6 +287,15 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         setSending(true);
         setStatusStep('Preparing context...');
 
+        // Analytics: chat message sent (no content, just metadata)
+        if (engagementPath) {
+            const isContinueCmd = text.trim().toLowerCase() === '/continue';
+            if (isContinueCmd) {
+                trackContinueTriggered(engagementPath);
+            }
+            trackChatMessageSent(text.length, !!sessionId, engagementPath);
+        }
+
         // Create a placeholder assistant message that we'll update
         const assistantId = crypto.randomUUID();
         const assistantMsg: ChatMessage = {
@@ -537,7 +547,13 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                         rows={1}
                         disabled={sending} />
                     {sending ? (
-                        <button onClick={() => abortRef.current?.abort()}
+                        <button onClick={() => {
+                            abortRef.current?.abort();
+                            // Analytics: count iterations at interrupt
+                            const lastMsg = messages[messages.length - 1];
+                            const iterCount = lastMsg?.toolSteps?.length || 0;
+                            if (engagementPath) trackChatInterrupted(iterCount, engagementPath);
+                        }}
                             className="px-3 py-2 text-[11px] shrink-0 rounded bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 transition-colors"
                             title="Stop generating">■</button>
                     ) : (

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { api, type Manifest, type ChatResponse, type AgentEvent } from '../api';
+import { api, type Manifest, type AgentEvent } from '../api';
 import ActivityLog from './ActivityLog';
 import PromptTemplates from './PromptTemplates';
 import SaveCard from './SaveCard';
@@ -12,14 +12,16 @@ interface ChatMessage {
     id: string;
     role: 'user' | 'assistant';
     content: string;
-    thinking?: string;
-    sources?: ChatResponse['sources'];
-    context?: ChatResponse['context'];
     model?: string;
-    latencyMs?: number;
+    durationMs?: number;
+    sessionId?: string;
+    costUsd?: number;
+    numTurns?: number;
     timestamp: Date;
     streaming?: boolean;
     toolSteps?: ToolStep[];
+    statusMessages?: string[];
+    usage?: { input_tokens: number; output_tokens: number };
 }
 
 interface Props {
@@ -34,6 +36,7 @@ interface Props {
     chatReference?: ChatReference | null;
     onChatReferenceConsumed?: () => void;
     folderTree?: any[];
+    onCostUpdate?: (model: string, inputTokens: number, outputTokens: number, costUsd: number) => void;
 }
 
 // Parse <!-- FILE: name.md --> ... <!-- /FILE --> markers
@@ -64,7 +67,7 @@ function parseFileBlocks(content: string): Array<{ type: 'text'; text: string } 
     return parts;
 }
 
-export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc', engagementPath, pendingMessage, onPendingConsumed, chatReference, onChatReferenceConsumed, folderTree = [] }: Props) {
+export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', clientName = 'Firmscribe Inc', engagementPath, pendingMessage, onPendingConsumed, chatReference, onChatReferenceConsumed, folderTree = [], onCostUpdate }: Props) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
@@ -83,6 +86,8 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     const [mentionSearch, setMentionSearch] = useState<string | null>(null);
     const [mentionedFiles, setMentionedFiles] = useState<Array<{ path: string; filename: string }>>([]);
     const [statusStep, setStatusStep] = useState<string | null>(null);
+    const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+    const abortRef = useRef<AbortController | null>(null);
 
     // Flatten folder tree to file list for @ autocomplete
     const flatFiles = useMemo(() => {
@@ -145,10 +150,14 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
         }).catch(() => setHistoryLoaded(true));
     }, [tenantId, conversationId]);
 
-    // Auto-scroll on new messages
+    // Auto-scroll on new messages — only if user is near bottom (not scrolled up)
     useEffect(() => {
         if (scrollRef.current) {
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+            const el = scrollRef.current;
+            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 150;
+            if (atBottom) {
+                el.scrollTop = el.scrollHeight;
+            }
         }
     }, [messages]);
 
@@ -283,8 +292,8 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             id: assistantId,
             role: 'assistant',
             content: '',
-            thinking: '',
             toolSteps: [],
+            statusMessages: [],
             streaming: true,
             timestamp: new Date(),
         };
@@ -295,7 +304,17 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 setStatusStep(`Attaching ${attachedFiles.length} file(s)...`);
             }
 
+            const controller = new AbortController();
+            abortRef.current = controller;
+
             await api.chatStream(fullMessage, tenantId, (event: AgentEvent) => {
+                // Report cost update OUTSIDE the state setter to avoid side-effect issues
+                if (event.type === 'done') {
+                    console.log('[COST-DEBUG] done event received:', { model: event.model, usage: event.usage, cost_usd: event.cost_usd });
+                    onCostUpdate?.(event.model, event.usage.input_tokens, event.usage.output_tokens, event.cost_usd);
+                    setSessionId(event.session_id || undefined);
+                }
+
                 setMessages(prev => prev.map(m => {
                     if (m.id !== assistantId) return m;
                     const updated = { ...m };
@@ -306,39 +325,33 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                             break;
                         case 'status':
                             setStatusStep(event.message);
-                            break;
-                        case 'thinking':
-                            updated.thinking = (updated.thinking || '') + event.content;
+                            updated.statusMessages = [...(updated.statusMessages || []), event.message];
                             break;
                         case 'tool_call':
                             setStatusStep(`Running ${event.tool}...`);
                             updated.toolSteps = [...(updated.toolSteps || []), {
-                                id: event.id,
+                                id: crypto.randomUUID(),
                                 tool: event.tool,
-                                args: event.args,
-                                status: 'running' as const,
+                                args: event.args || {},
+                                status: 'done' as const,
                             }];
                             break;
-                        case 'tool_result':
-                            updated.toolSteps = (updated.toolSteps || []).map(s =>
-                                s.id === event.id
-                                    ? { ...s, output: event.output, duration_ms: event.duration_ms, status: 'done' as const }
-                                    : s
-                            );
+                        case 'warning':
+                            setStatusStep(`⚠️ ${event.message}`);
+                            updated.statusMessages = [...(updated.statusMessages || []), `⚠️ ${event.message}`];
                             break;
                         case 'text_delta':
                             setStatusStep(null);
                             updated.content += event.content;
                             break;
                         case 'done':
-                            updated.latencyMs = event.latency_ms;
+                            updated.durationMs = event.duration_ms;
                             updated.model = event.model;
+                            updated.sessionId = event.session_id;
+                            updated.costUsd = event.cost_usd;
+                            updated.numTurns = event.num_turns;
+                            updated.usage = event.usage;
                             updated.streaming = false;
-                            updated.context = {
-                                skills_used: [],
-                                chunks_retrieved: 0,
-                                total_context_tokens: event.usage.input_tokens,
-                            };
                             break;
                         case 'error':
                             updated.content += `\n\n❌ Error: ${event.message}`;
@@ -352,6 +365,8 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 conversationId,
                 attachedFiles: attachedFiles.length > 0 ? attachedFiles : undefined,
                 engagementPath,
+                sessionId,
+                signal: controller.signal,
                 history: messages.filter(m => m.content && !m.streaming).map(m => ({
                     role: m.role as 'user' | 'assistant',
                     content: m.content,
@@ -361,12 +376,22 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
             onRefresh();
             refreshConvList();
         } catch (err) {
-            setMessages(prev => prev.map(m =>
-                m.id === assistantId
-                    ? { ...m, content: `❌ Error: ${err instanceof Error ? err.message : 'Failed to connect to API'}`, streaming: false }
-                    : m
-            ));
+            if (err instanceof DOMException && err.name === 'AbortError') {
+                // User interrupted — mark the message as stopped
+                setMessages(prev => prev.map(m =>
+                    m.id === assistantId
+                        ? { ...m, content: m.content || '_Interrupted by user_', streaming: false, statusMessages: [...(m.statusMessages || []), 'Interrupted by user'] }
+                        : m
+                ));
+            } else {
+                setMessages(prev => prev.map(m =>
+                    m.id === assistantId
+                        ? { ...m, content: `❌ Error: ${err instanceof Error ? err.message : 'Failed to connect to API'}`, streaming: false }
+                        : m
+                ));
+            }
         } finally {
+            abortRef.current = null;
             setSending(false);
             setStatusStep(null);
             inputRef.current?.focus();
@@ -419,7 +444,6 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                 {messages.map(msg => (
                     <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                         <div className={`max-w-[92%] ${msg.role === 'user' ? 'bg-accent/15 border border-accent/20 px-3 py-2' : 'px-3 py-2'}`}>
-                            {msg.thinking && <ThinkingBlock thinking={msg.thinking} latencyMs={msg.latencyMs} isStreaming={msg.streaming} />}
                             {msg.toolSteps && msg.toolSteps.length > 0 && (
                                 <div className="mb-1.5">
                                     {msg.toolSteps.map(step => (
@@ -433,14 +457,13 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                             ) : (
                                 <p className="text-[11px] text-white">{msg.content}</p>
                             )}
-                            {msg.sources && msg.sources.length > 0 && <SourcesAccordion sources={msg.sources} />}
-                            {msg.context && (
+                            {msg.usage && (
                                 <div className="mt-1.5 pt-1.5 border-t border-white/[0.06]">
                                     <p className="text-[9px] text-text-tertiary font-mono">
-                                        {msg.context.skills_used.length > 0 ? msg.context.skills_used.join(', ') : 'no skills'}
-                                        {' · '}{msg.context.total_context_tokens.toLocaleString()} tokens
-                                        {' · '}{msg.context.chunks_retrieved} chunks
-                                        {msg.latencyMs ? ` · ${(msg.latencyMs / 1000).toFixed(1)}s` : ''}
+                                        {msg.usage.input_tokens.toLocaleString()} in · {msg.usage.output_tokens.toLocaleString()} out
+                                        {msg.durationMs ? ` · ${(msg.durationMs / 1000).toFixed(1)}s` : ''}
+                                        {msg.costUsd ? ` · $${msg.costUsd.toFixed(4)}` : ''}
+                                        {msg.numTurns ? ` · ${msg.numTurns} turns` : ''}
                                     </p>
                                 </div>
                             )}
@@ -484,11 +507,15 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                         ))}
                     </div>
                 )}
-                <div className="flex items-center gap-2 relative">
-                    <input ref={inputRef} type="text" value={input}
+                <div className="flex items-end gap-2 relative">
+                    <textarea ref={inputRef as any} value={input}
                         onChange={e => {
                             const val = e.target.value;
                             setInput(val);
+                            // Auto-resize
+                            const el = e.target;
+                            el.style.height = 'auto';
+                            el.style.height = Math.min(el.scrollHeight, 160) + 'px';
                             // Detect @ mention
                             const lastAt = val.lastIndexOf('@');
                             if (lastAt >= 0 && (lastAt === 0 || val[lastAt - 1] === ' ')) {
@@ -498,13 +525,25 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
                             setMentionSearch(null);
                         }}
                         onKeyDown={e => {
-                            if (e.key === 'Enter' && mentionSearch === null) sendMessage();
+                            if (e.key === 'Enter' && !e.shiftKey && mentionSearch === null) {
+                                e.preventDefault();
+                                sendMessage();
+                            }
                             if (e.key === 'Escape') setMentionSearch(null);
                         }}
                         placeholder="Ask about GRC, compliance, audit... (@ to mention)"
-                        className="glass-input flex-1 px-3 py-2 text-[11px]" disabled={sending} />
-                    <button onClick={sendMessage} disabled={sending || !input.trim()}
-                        className="glass-button px-3 py-2 text-[11px] disabled:opacity-30 shrink-0">↑</button>
+                        className="glass-input flex-1 px-3 py-2 text-[11px] resize-none"
+                        style={{ minHeight: '36px', maxHeight: '160px', overflowY: 'auto', wordWrap: 'break-word' }}
+                        rows={1}
+                        disabled={sending} />
+                    {sending ? (
+                        <button onClick={() => abortRef.current?.abort()}
+                            className="px-3 py-2 text-[11px] shrink-0 rounded bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 transition-colors"
+                            title="Stop generating">■</button>
+                    ) : (
+                        <button onClick={sendMessage} disabled={!input.trim()}
+                            className="glass-button px-3 py-2 text-[11px] disabled:opacity-30 shrink-0">↑</button>
+                    )}
 
                     {/* @ Mention autocomplete dropdown */}
                     {mentionSearch !== null && (
@@ -540,64 +579,7 @@ export default function ChatPanel({ tenantId, onRefresh, framework = 'soc2', cli
     );
 }
 
-// ─── Thinking Block ──────────────────────────────────────────────────────────
 
-function ThinkingBlock({ thinking, latencyMs, isStreaming }: { thinking: string; latencyMs?: number; isStreaming?: boolean }) {
-    const [open, setOpen] = useState(!!isStreaming);
-    const duration = latencyMs ? `${(latencyMs / 1000).toFixed(1)}s` : '';
-    const scrollRef = useRef<HTMLDivElement>(null);
-
-    // Auto-scroll thinking content as it streams in
-    useEffect(() => {
-        if (scrollRef.current && isStreaming) {
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-        }
-    }, [thinking, isStreaming]);
-
-    // Auto-expand when streaming starts
-    useEffect(() => {
-        if (isStreaming && thinking.length > 0) setOpen(true);
-    }, [isStreaming, thinking.length > 0]);
-
-    // Auto-collapse when streaming is done
-    useEffect(() => {
-        if (!isStreaming && open && thinking.length > 0) {
-            const timer = setTimeout(() => setOpen(false), 2000);
-            return () => clearTimeout(timer);
-        }
-        return undefined;
-    }, [isStreaming, open, thinking.length]);
-
-    return (
-        <div className="mb-2 pb-2 border-b border-white/[0.04]">
-            <button
-                onClick={() => setOpen(!open)}
-                className="flex items-center gap-1.5 text-[10px] text-text-tertiary hover:text-text-secondary transition-colors w-full py-0.5"
-            >
-                <span className={`transition-transform duration-200 text-[9px] ${open ? 'rotate-90' : ''}`}>▸</span>
-                <span>{isStreaming ? 'Thinking...' : `Thought for ${duration || '...'}`}</span>
-            </button>
-            {open && (
-                <div
-                    ref={scrollRef}
-                    className="mt-1.5 px-3 py-2 text-[10px] text-text-tertiary leading-relaxed overflow-y-auto max-h-52 whitespace-pre-wrap break-words"
-                    style={{
-                        background: 'rgba(255, 255, 255, 0.02)',
-                        borderLeft: '2px solid rgba(255, 255, 255, 0.06)',
-                        fontFamily: "'SF Mono', Menlo, monospace",
-                    }}
-                >
-                    {thinking}
-                    {isStreaming && <span className="inline-block w-1 h-2.5 bg-text-tertiary/40 animate-pulse ml-0.5 align-middle" />}
-                </div>
-            )}
-        </div>
-    );
-}
-
-// ─── Sources Accordion ───────────────────────────────────────────────────────
-
-// ─── Streaming Message with Typewriter + File Refs ──────────────────────────
 
 function StreamingMessage({ msg, tenantId, engagementPath }: {
     msg: ChatMessage; tenantId: string; engagementPath: string; onStreamDone?: () => void;
@@ -649,39 +631,3 @@ function StreamingMessage({ msg, tenantId, engagementPath }: {
     );
 }
 
-// ─── Sources Accordion ───────────────────────────────────────────────────────
-
-function SourcesAccordion({ sources }: { sources: ChatResponse['sources'] }) {
-    const [open, setOpen] = useState(false);
-
-    return (
-        <div className="mt-1.5 pt-1.5 border-t border-white/[0.06]">
-            <button
-                onClick={() => setOpen(!open)}
-                className="flex items-center gap-1.5 text-[9px] text-text-tertiary hover:text-text-secondary transition-colors"
-            >
-                <span className={`transition-transform text-[8px] ${open ? 'rotate-90' : ''}`}>▸</span>
-                Sources ({sources.length})
-            </button>
-            {open && (
-                <div className="mt-1.5 space-y-1">
-                    {sources.map((src, i) => (
-                        <div key={i} className="bg-white/[0.03] px-2 py-1.5">
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] text-white font-medium truncate">
-                                    {src.document}
-                                </span>
-                                <span className="text-[8px] text-text-tertiary font-mono ml-auto">
-                                    {src.score}
-                                </span>
-                            </div>
-                            <p className="text-[9px] text-text-tertiary mt-0.5 line-clamp-2 italic">
-                                "{src.excerpt}"
-                            </p>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-}

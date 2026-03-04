@@ -40,12 +40,11 @@ export interface ChatResponse {
 
 export type AgentEvent =
     | { type: 'init'; conversation_id: string }
-    | { type: 'thinking'; content: string }
-    | { type: 'tool_call'; id: string; tool: string; args: Record<string, unknown> }
-    | { type: 'tool_result'; id: string; tool: string; output: string; duration_ms: number }
-    | { type: 'text_delta'; content: string }
     | { type: 'status'; message: string }
-    | { type: 'done'; latency_ms: number; model: string; usage: { input_tokens: number; output_tokens: number } }
+    | { type: 'tool_call'; tool: string; args?: Record<string, unknown> }
+    | { type: 'warning'; message: string }
+    | { type: 'text_delta'; content: string }
+    | { type: 'done'; session_id: string; cost_usd: number; duration_ms: number; num_turns: number; model: string; usage: { input_tokens: number; output_tokens: number }; incomplete: boolean }
     | { type: 'error'; message: string };
 
 export interface LoadResult {
@@ -123,11 +122,14 @@ export const api = {
             attachedFiles?: Array<{ path: string; content: string }>;
             engagementPath?: string;
             history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+            sessionId?: string;
+            signal?: AbortSignal;
         }
     ): Promise<void> {
         const res = await fetch(`${API_BASE}/chat/stream`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: options?.signal,
             body: JSON.stringify({
                 message,
                 tenant_id: tenantId,
@@ -136,6 +138,7 @@ export const api = {
                 attached_files: options?.attachedFiles,
                 engagement_path: options?.engagementPath,
                 history: options?.history,
+                session_id: options?.sessionId,
             }),
         });
 
@@ -205,6 +208,14 @@ export const api = {
         return res.json();
     },
 
+    async sendApproval(conversationId: string, approvalId: string, approved: boolean): Promise<void> {
+        await fetch(`${API_BASE}/chat/approve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ conversation_id: conversationId, approval_id: approvalId, approved }),
+        });
+    },
+
     async getOutputs(tenantId: string): Promise<{
         outputs: Array<{
             id: string;
@@ -265,5 +276,38 @@ export const api = {
             }),
         });
         return res.json();
+    },
+
+    // ─── Usage / Cost Tracking ──────────────────────────────────────────
+    async getUsage(): Promise<{
+        month: string;
+        totalInputTokens: number;
+        totalOutputTokens: number;
+        totalCost: number;
+        callCount: number;
+        byModel: Record<string, { inputTokens: number; outputTokens: number; cost: number; calls: number }>;
+    }> {
+        const res = await fetch(`${API_BASE}/usage`);
+        return res.json();
+    },
+
+    async getAllUsage(): Promise<Record<string, {
+        month: string;
+        totalInputTokens: number;
+        totalOutputTokens: number;
+        totalCost: number;
+        callCount: number;
+        byModel: Record<string, { inputTokens: number; outputTokens: number; cost: number; calls: number }>;
+    }>> {
+        const res = await fetch(`${API_BASE}/usage/all`);
+        return res.json();
+    },
+
+    async recordUsage(model: string, inputTokens: number, outputTokens: number, cost: number): Promise<void> {
+        await fetch(`${API_BASE}/usage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model, inputTokens, outputTokens, cost }),
+        });
     },
 };

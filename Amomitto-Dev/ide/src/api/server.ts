@@ -14,6 +14,8 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { join } from 'path';
+import { existsSync } from 'fs';
+import { execSync } from 'child_process';
 import 'dotenv/config';
 
 import { listSkills, getSkill, discoverSkills } from '../skills/discovery.js';
@@ -348,9 +350,59 @@ app.post('/chat/stream', async (request, reply) => {
     let latencyMs = 0;
     let model = '';
 
+    // ── Pre-processing: .docx auto-conversion ────────────────────────────────
+    // Scan message for .docx file paths. Convert each to .md via docx-to-md.py
+    // so the agent can read the content instead of getting a binary blob.
+    let processedMessage = isContinue ? 'Continue from the previous session.' : message;
+    const docxConversions: string[] = [];
+
+    if (!isContinue) {
+        const docxPattern = /(?:\/[\w.\-\/ ]+\.docx)/gi;
+        const docxMatches = processedMessage.match(docxPattern);
+
+        if (docxMatches && engagement_path) {
+            const scriptPath = join(engagement_path, 'scripts', 'docx-to-md.py');
+            const hasScript = existsSync(scriptPath);
+
+            for (const docxPath of docxMatches) {
+                const trimmed = docxPath.trim();
+                const mdPath = trimmed.replace(/\.docx$/i, '.md');
+
+                // If .md already exists, just substitute
+                if (existsSync(mdPath)) {
+                    processedMessage = processedMessage.replace(trimmed, mdPath);
+                    docxConversions.push(`${trimmed.split('/').pop()} → already converted`);
+                    continue;
+                }
+
+                // If script exists and .docx file exists, convert
+                if (hasScript && existsSync(trimmed)) {
+                    try {
+                        execSync(`python3 "${scriptPath}" "${trimmed}" "${mdPath}"`, {
+                            timeout: 30_000,
+                            stdio: 'pipe',
+                        });
+                        if (existsSync(mdPath)) {
+                            processedMessage = processedMessage.replace(trimmed, mdPath);
+                            docxConversions.push(`${trimmed.split('/').pop()} → converted to .md`);
+                        }
+                    } catch (convErr) {
+                        console.warn(`[docx] conversion failed for ${trimmed}:`, convErr);
+                        docxConversions.push(`${trimmed.split('/').pop()} → conversion failed`);
+                    }
+                }
+            }
+        }
+    }
+
+    // Stream conversion status events before the agent runs
+    for (const note of docxConversions) {
+        reply.raw.write(`data: ${JSON.stringify({ type: 'status', message: `Converted ${note}` })}\n\n`);
+    }
+
     try {
         for await (const event of runClaudeAgent({
-            message: isContinue ? 'Continue from the previous session.' : message,
+            message: processedMessage,
             engagementPath: engagement_path || process.cwd(),
             sessionId: session_id || undefined,
             continueSession: isContinue,

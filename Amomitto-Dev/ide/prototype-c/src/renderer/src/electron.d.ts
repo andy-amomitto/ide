@@ -11,6 +11,7 @@ interface EngagementInfo {
     has_client_context: boolean;
     file_count: number;
     bookmarks?: Array<{ name: string; url: string }>;
+    priorities?: string[];
 }
 
 interface RecentFolder {
@@ -27,6 +28,35 @@ interface FileTreeNode {
     children?: FileTreeNode[];
 }
 
+type IntegrationId = 'amomitto_jira' | 'client_jira' | 'client_linear' | 'vanta'
+type SyncStatus = 'ok' | 'error' | 'not_configured' | 'syncing' | 'stale'
+
+interface IntegrationConfig {
+    id: IntegrationId;
+    label: string;
+    configured: boolean;
+    detectedKeys: string[];
+}
+
+interface SyncResult {
+    integration_id: IntegrationId;
+    success: boolean;
+    error?: string;
+    pulled_at?: string;
+}
+
+interface SyncManifest {
+    last_sync: Record<IntegrationId, string | null>;
+    status: Record<IntegrationId, SyncStatus>;
+    sync_interval_hours: number;
+}
+
+interface JiraWriteResult {
+    success: boolean;
+    key?: string;
+    error?: string;
+}
+
 interface ElectronAPI {
     openFileDialog: () => Promise<string[]>;
     openFile: (path: string) => Promise<ArrayBuffer>;
@@ -39,7 +69,21 @@ interface ElectronAPI {
     readTextFile: (filePath: string) => Promise<string | null>;
     writeTextFile: (filePath: string, content: string) => Promise<boolean>;
     renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
+    moveFile: (sourcePath: string, destDir: string) => Promise<boolean>;
+    showInFinder: (filePath: string) => Promise<void>;
+    trashItem: (filePath: string) => Promise<boolean>;
+    copyFilesToDir: (filePaths: string[], destDir: string) => Promise<{ success: boolean; copied?: string[]; error?: string }>;
+    getPathForFile: (file: File) => string;
     scanEngagementFolder: (folderPath: string) => Promise<FileTreeNode[]>;
+    discoverEngagements: (currentPath?: string) => Promise<EngagementInfo[]>;
+
+    // Integrations
+    integrationsDetect: (engagementPath?: string) => Promise<IntegrationConfig[]>;
+    integrationsSyncAll: (engagementPath: string) => Promise<SyncResult[]>;
+    integrationsSyncOne: (engagementPath: string, integrationId: string) => Promise<SyncResult>;
+    integrationsReadCache: (engagementPath: string, integrationId: string) => Promise<any>;
+    integrationsReadManifest: (engagementPath: string) => Promise<SyncManifest>;
+    integrationsWriteJira: (engagementPath: string, operation: string, payload: any) => Promise<JiraWriteResult>;
 
     // Browser
     browserNavigate: (tenantId: string, url: string) => Promise<void>;

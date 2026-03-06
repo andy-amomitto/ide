@@ -46,6 +46,62 @@ function saveRecent(entry: RecentFolder): RecentFolder[] {
   return recents
 }
 
+// ─── Config ──────────────────────────────────────────────────────────────────
+
+const CONFIG_FILE = join(RECENTS_DIR, 'config.json')
+
+interface AppConfig {
+  engagementRoot?: string
+}
+
+function getConfig(): AppConfig {
+  try {
+    if (existsSync(CONFIG_FILE)) {
+      return JSON.parse(readFileSync(CONFIG_FILE, 'utf-8'))
+    }
+  } catch { /* corrupt file */ }
+  return {}
+}
+
+function saveConfig(config: AppConfig): void {
+  if (!existsSync(RECENTS_DIR)) mkdirSync(RECENTS_DIR, { recursive: true })
+  writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf-8')
+}
+
+/**
+ * Resolve the root directory containing engagement repos.
+ * Priority: explicit config > current workspace parent > recents-derived > null
+ */
+function resolveEngagementRoot(currentPath?: string): string | null {
+  // 1. Explicit config
+  const config = getConfig()
+  if (config.engagementRoot && existsSync(config.engagementRoot)) {
+    return config.engagementRoot
+  }
+
+  // 2. Parent of current workspace
+  if (currentPath && existsSync(currentPath)) {
+    const parent = join(currentPath, '..')
+    if (existsSync(parent)) {
+      // Save for future cold starts
+      saveConfig({ ...config, engagementRoot: parent })
+      return parent
+    }
+  }
+
+  // 3. Derive from most recent entry
+  const recents = getRecents()
+  if (recents.length > 0) {
+    const parent = join(recents[0].path, '..')
+    if (existsSync(parent)) {
+      saveConfig({ ...config, engagementRoot: parent })
+      return parent
+    }
+  }
+
+  return null
+}
+
 // ─── Engagement Reader ───────────────────────────────────────────────────────
 
 interface EngagementInfo {
@@ -57,6 +113,7 @@ interface EngagementInfo {
   has_client_context: boolean
   file_count: number
   bookmarks?: Array<{ name: string; url: string }>
+  priorities?: string[]
 }
 
 interface FileTreeNode {
@@ -141,6 +198,31 @@ function readEngagement(folderPath: string): EngagementInfo | null {
     } catch { /* parse error */ }
   }
 
+  // Extract priorities from ENGAGEMENT.md
+  const priorities: string[] = []
+  if (existsSync(engPath)) {
+    try {
+      const content = readFileSync(engPath, 'utf-8')
+      let inPriorities = false
+      for (const line of content.split('\n')) {
+        if (line.includes('Current Priorities') || line.includes('## Current Priorities')) {
+          inPriorities = true
+          continue
+        }
+        if (inPriorities) {
+          if (line.startsWith('---') || (line.startsWith('#') && !line.includes('Priorities'))) break
+          const m = line.match(/^\d+\.\s+\*\*(.+?)\*\*(?:\s*[—–-]\s*(.+))?/)
+          if (m) {
+            const name = m[1]
+            // Skip template placeholders
+            if (name.startsWith('[') && name.endsWith(']')) continue
+            priorities.push(m[2] ? `${name}: ${m[2].trim()}` : name)
+          }
+        }
+      }
+    } catch { /* parse error */ }
+  }
+
   const hasClientContext = existsSync(join(folderPath, 'CLIENT_CONTEXT.md'))
 
   // Parse bookmarks from .amomitto/workspace.yaml if exists
@@ -200,7 +282,27 @@ function readEngagement(folderPath: string): EngagementInfo | null {
     has_client_context: hasClientContext,
     file_count: fileCount,
     bookmarks,
+    priorities: priorities.length > 0 ? priorities : undefined,
   }
+}
+
+function discoverEngagements(currentPath?: string): EngagementInfo[] {
+  const root = resolveEngagementRoot(currentPath)
+  if (!root) return []
+
+  const engagements: EngagementInfo[] = []
+  try {
+    const entries = readdirSync(root).filter(e => e.endsWith('-engagement')).sort()
+    for (const entry of entries) {
+      const full = join(root, entry)
+      try {
+        if (!statSync(full).isDirectory()) continue
+        const info = readEngagement(full)
+        if (info) engagements.push(info)
+      } catch { /* skip */ }
+    }
+  } catch { /* read error */ }
+  return engagements
 }
 
 // ─── Window Creation ─────────────────────────────────────────────────────────
@@ -324,6 +426,10 @@ app.whenReady().then(async () => {
     return readEngagement(folderPath)
   })
 
+  ipcMain.handle('discoverEngagements', (_e, currentPath?: string) => {
+    return discoverEngagements(currentPath)
+  })
+
   ipcMain.handle('getRecents', () => {
     return getRecents()
   })
@@ -359,6 +465,51 @@ app.whenReady().then(async () => {
     }
   })
 
+  ipcMain.handle('moveFile', (_e, sourcePath: string, destDir: string) => {
+    try {
+      const { renameSync } = require('fs')
+      const { basename, join } = require('path')
+      const fileName = basename(sourcePath)
+      const destPath = join(destDir, fileName)
+      if (sourcePath === destPath) return true
+      renameSync(sourcePath, destPath)
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  ipcMain.handle('copyFilesToDir', (_e, filePaths: string[], destDir: string) => {
+    try {
+      const { copyFileSync, existsSync, mkdirSync } = require('fs')
+      const { basename, join } = require('path')
+      if (!existsSync(destDir)) mkdirSync(destDir, { recursive: true })
+      const copied: string[] = []
+      for (const src of filePaths) {
+        const name = basename(src)
+        const dest = join(destDir, name)
+        copyFileSync(src, dest)
+        copied.push(dest)
+      }
+      return { success: true, copied }
+    } catch (err: any) {
+      return { success: false, error: err.message }
+    }
+  })
+
+  ipcMain.handle('showInFinder', (_e, filePath: string) => {
+    shell.showItemInFolder(filePath)
+  })
+
+  ipcMain.handle('trashItem', async (_e, filePath: string) => {
+    try {
+      await shell.trashItem(filePath)
+      return true
+    } catch {
+      return false
+    }
+  })
+
   ipcMain.handle('scanEngagementFolder', (_e, folderPath: string) => {
     if (!existsSync(folderPath)) return []
     return scanFolder(folderPath)
@@ -367,6 +518,76 @@ app.whenReady().then(async () => {
   // ─── Browser IPC ────────────────────────────────────────────────────
   const { registerBrowserIPC } = await import('./browser-view')
   registerBrowserIPC(mainWindow!)
+
+  // ─── Integration IPC ──────────────────────────────────────────────────
+  const {
+    detectConfiguredIntegrations,
+    loadCredentials,
+    syncAll,
+    syncOne,
+    readCache,
+    readSyncManifest,
+    registerProvider,
+  } = await import('../integrations/IntegrationEngine')
+  const AmomittoJira = await import('../integrations/providers/AmomittoJiraProvider')
+  const ClientJira = await import('../integrations/providers/ClientJiraProvider')
+  const Linear = await import('../integrations/providers/LinearProvider')
+  const Vanta = await import('../integrations/providers/VantaProvider')
+
+  // Register all providers
+  registerProvider('amomitto_jira', { pull: AmomittoJira.pull })
+  registerProvider('client_jira', { pull: ClientJira.pull })
+  registerProvider('client_linear', { pull: Linear.pull })
+  registerProvider('vanta', { pull: Vanta.pull })
+
+  ipcMain.handle('integrations:detect', (_e, engagementPath?: string) => {
+    return detectConfiguredIntegrations(engagementPath)
+  })
+
+  ipcMain.handle('integrations:sync-all', async (_e, engagementPath: string) => {
+    return syncAll(engagementPath)
+  })
+
+  ipcMain.handle('integrations:sync-one', async (_e, engagementPath: string, integrationId: string) => {
+    return syncOne(engagementPath, integrationId as any)
+  })
+
+  ipcMain.handle('integrations:read-cache', (_e, engagementPath: string, integrationId: string) => {
+    return readCache(engagementPath, integrationId as any)
+  })
+
+  ipcMain.handle('integrations:read-manifest', (_e, engagementPath: string) => {
+    return readSyncManifest(engagementPath)
+  })
+
+  // ─── SECURITY GUARD: Jira write operations target Amomitto instance ONLY ──
+  // This handler validates at the IPC boundary that all writes use Amomitto
+  // credentials, never client credentials. The guard is here, not in the
+  // provider, so no renderer-side code can bypass it.
+  ipcMain.handle('integrations:write-jira', async (_e, engagementPath: string, operation: string, payload: any) => {
+    const creds = loadCredentials(engagementPath)
+
+    // SECURITY: Verify write target is Amomitto Jira, not a client instance
+    if (!creds.amomittoJiraBaseUrl || !creds.amomittoJiraApiToken) {
+      return { success: false, error: 'Amomitto Jira not configured — cannot write' }
+    }
+    if (!creds.amomittoJiraBaseUrl.includes('amomitto.atlassian.net')) {
+      return { success: false, error: 'Write rejected — target is not Amomitto Jira instance' }
+    }
+
+    switch (operation) {
+      case 'create':
+        return AmomittoJira.createIssue(creds, payload)
+      case 'transition':
+        return AmomittoJira.transitionIssue(creds, payload)
+      case 'comment':
+        return AmomittoJira.addComment(creds, payload)
+      case 'get_transitions':
+        return AmomittoJira.getTransitions(creds, payload.issue_key)
+      default:
+        return { success: false, error: `Unknown write operation: ${operation}` }
+    }
+  })
 
   // ─── File IPC ────────────────────────────────────────────────────────
 

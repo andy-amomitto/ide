@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 // Expose electronAPI to renderer — matches window.electronAPI types in electron.d.ts
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -13,7 +13,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readTextFile: (filePath: string) => ipcRenderer.invoke('readTextFile', filePath),
   writeTextFile: (filePath: string, content: string) => ipcRenderer.invoke('writeTextFile', filePath, content),
   renameFile: (oldPath: string, newPath: string) => ipcRenderer.invoke('renameFile', oldPath, newPath),
+  moveFile: (sourcePath: string, destDir: string) => ipcRenderer.invoke('moveFile', sourcePath, destDir),
+  showInFinder: (filePath: string) => ipcRenderer.invoke('showInFinder', filePath),
+  trashItem: (filePath: string) => ipcRenderer.invoke('trashItem', filePath),
+  copyFilesToDir: (filePaths: string[], destDir: string) => ipcRenderer.invoke('copyFilesToDir', filePaths, destDir),
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   scanEngagementFolder: (folderPath: string) => ipcRenderer.invoke('scanEngagementFolder', folderPath),
+  discoverEngagements: (currentPath?: string) => ipcRenderer.invoke('discoverEngagements', currentPath),
+
+  // Integrations
+  integrationsDetect: (engagementPath?: string) => ipcRenderer.invoke('integrations:detect', engagementPath),
+  integrationsSyncAll: (engagementPath: string) => ipcRenderer.invoke('integrations:sync-all', engagementPath),
+  integrationsSyncOne: (engagementPath: string, integrationId: string) => ipcRenderer.invoke('integrations:sync-one', engagementPath, integrationId),
+  integrationsReadCache: (engagementPath: string, integrationId: string) => ipcRenderer.invoke('integrations:read-cache', engagementPath, integrationId),
+  integrationsReadManifest: (engagementPath: string) => ipcRenderer.invoke('integrations:read-manifest', engagementPath),
+  integrationsWriteJira: (engagementPath: string, operation: string, payload: any) => ipcRenderer.invoke('integrations:write-jira', engagementPath, operation, payload),
 
   // Browser
   browserNavigate: (tenantId: string, url: string) => ipcRenderer.invoke('browser:navigate', tenantId, url),

@@ -8,6 +8,7 @@ interface Bookmark {
 interface Props {
     tenantId: string;
     bookmarks: Bookmark[];
+    initialUrl?: string;
 }
 
 // Extend JSX for webview tag
@@ -24,11 +25,19 @@ declare global {
     }
 }
 
-export default function BrowserTab({ tenantId, bookmarks }: Props) {
-    const [url, setUrl] = useState('https://www.google.com');
+export default function BrowserTab({ tenantId, bookmarks, initialUrl }: Props) {
+    const [url, setUrl] = useState(initialUrl || 'https://www.google.com');
     const [inputUrl, setInputUrl] = useState('');
     const [isSecure, setIsSecure] = useState(true);
     const webviewRef = useRef<any>(null);
+
+    // Navigate when initialUrl changes from outside (e.g. clicking a Jira ticket)
+    useEffect(() => {
+        if (initialUrl && webviewRef.current?.loadURL) {
+            webviewRef.current.loadURL(initialUrl);
+            setUrl(initialUrl);
+        }
+    }, [initialUrl]);
 
     // Listen for navigation events on the webview
     useEffect(() => {

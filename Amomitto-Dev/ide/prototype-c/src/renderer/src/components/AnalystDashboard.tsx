@@ -11,6 +11,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { api, type Manifest } from '../api';
+import JiraTicketPanel from './JiraTicketPanel';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -47,6 +48,7 @@ interface Props {
     onRefresh: () => void;
     onSendMessage?: (msg: string) => void;
     onSelectDoc: (doc: string) => void;
+    onOpenInBrowser?: (url: string) => void;
     clientName: string;
     framework: string;
     engagementPath?: string;
@@ -54,7 +56,7 @@ interface Props {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, onSelectDoc, clientName, framework, engagementPath }: Props) {
+export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, onSelectDoc, onOpenInBrowser, clientName, framework, engagementPath }: Props) {
     const [vantaTests, setVantaTests] = useState<VantaTest[]>([]);
     const [vantaState, setVantaState] = useState<{ configured: boolean; error?: string }>({ configured: false });
     const [jiraTickets, setJiraTickets] = useState<JiraTicket[]>([]);
@@ -62,6 +64,7 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
     const [recentFiles, setRecentFiles] = useState<RecentFile[]>([]);
     const [expandedTest, setExpandedTest] = useState<string | null>(null);
     const [skills, setSkills] = useState<{ id: string; name: string; description: string }[]>([]);
+    const [selectedTicket, setSelectedTicket] = useState<JiraTicket | null>(null);
 
     // Load skills for dynamic quick actions
     useEffect(() => {
@@ -71,14 +74,26 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
     // Load real integrations from CLIENT_SOURCES.yaml via backend proxy
     useEffect(() => {
         if (!engagementPath) return;
-        // Vanta
-        fetch(`http://localhost:3000/integrations/vanta/tests?engagement_path=${encodeURIComponent(engagementPath)}`)
-            .then(r => r.json())
-            .then(data => {
-                setVantaState({ configured: data.configured, error: data.error });
-                if (data.tests) setVantaTests(data.tests);
-            })
-            .catch(() => { });
+
+        // Vanta — delay to avoid OAuth token race with integration engine sync
+        const vantaTimer = setTimeout(() => {
+            const fetchVanta = (attempt = 1) => {
+                fetch(`http://localhost:3000/integrations/vanta/tests?engagement_path=${encodeURIComponent(engagementPath)}`)
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.error && attempt < 3) {
+                            // Retry after delay (OAuth token may have been invalidated by parallel sync)
+                            setTimeout(() => fetchVanta(attempt + 1), 3000);
+                            return;
+                        }
+                        setVantaState({ configured: data.configured, error: data.error });
+                        if (data.tests) setVantaTests(data.tests);
+                    })
+                    .catch(() => { });
+            };
+            fetchVanta();
+        }, 3000);
+
         // Jira
         fetch(`http://localhost:3000/integrations/jira/tickets?engagement_path=${encodeURIComponent(engagementPath)}`)
             .then(r => r.json())
@@ -87,6 +102,8 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                 if (data.tickets) setJiraTickets(data.tickets);
             })
             .catch(() => { });
+
+        return () => clearTimeout(vantaTimer);
     }, [engagementPath]);
 
     // Scan recent files from engagement folder
@@ -272,7 +289,7 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                                 <button
                                     key={ticket.key}
                                     onClick={() => {
-                                        if (ticket.url !== '#') window.electronAPI?.openExternal(ticket.url);
+                                        setSelectedTicket(ticket);
                                     }}
                                     className="w-full flex items-center gap-2 px-3 py-2 glass-card hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
                                 >
@@ -348,6 +365,26 @@ export default function AnalystDashboard({ manifest, onRefresh, onSendMessage, o
                     </div>
                 </div>
             </div>
+
+            {/* Jira Ticket Detail Panel */}
+            {selectedTicket && engagementPath && (
+                <JiraTicketPanel
+                    ticket={selectedTicket}
+                    engagementPath={engagementPath}
+                    onClose={() => setSelectedTicket(null)}
+                    onRefresh={() => {
+                        // Re-fetch tickets
+                        fetch(`http://localhost:3000/integrations/jira/tickets?engagement_path=${encodeURIComponent(engagementPath)}`)
+                            .then(r => r.json())
+                            .then(data => {
+                                if (data.tickets) setJiraTickets(data.tickets);
+                            })
+                            .catch(() => { });
+                        setSelectedTicket(null);
+                    }}
+                    onOpenExternal={(url) => window.electronAPI?.openExternal(url)}
+                />
+            )}
         </div>
     );
 }

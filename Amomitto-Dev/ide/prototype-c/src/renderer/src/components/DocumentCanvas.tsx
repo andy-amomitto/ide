@@ -21,6 +21,15 @@ interface Props {
 export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onRefresh, onSendMessage, onChatReference, onOpenInBrowser, clientName = 'Serval', framework = 'soc2', engagementPath }: Props) {
     const [policyPickerOpen, setPolicyPickerOpen] = useState(false);
 
+    // Track document view (extension only — no file path)
+    // Must be called before any conditional returns (Rules of Hooks)
+    useEffect(() => {
+        if (selectedDoc && engagementPath) {
+            const ext = selectedDoc.split('.').pop() || 'unknown';
+            trackDocumentViewed(ext, engagementPath);
+        }
+    }, [selectedDoc, engagementPath]);
+
     const handlePolicySelect = async (policyType: string) => {
         const skills = await api.getSkills().then(r => r.skills).catch(() => []);
         const policy = skills.find((s: any) => s.id.includes('policy'));
@@ -61,14 +70,6 @@ export default function DocumentCanvas({ selectedDoc, onSelectDoc, manifest, onR
             </>
         );
     }
-
-    // Track document view (extension only — no file path)
-    useEffect(() => {
-        if (selectedDoc && engagementPath) {
-            const ext = selectedDoc.split('.').pop() || 'unknown';
-            trackDocumentViewed(ext, engagementPath);
-        }
-    }, [selectedDoc, engagementPath]);
 
     // Document view — DocumentViewer with tab bar
     return (

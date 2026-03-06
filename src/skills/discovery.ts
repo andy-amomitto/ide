@@ -30,7 +30,7 @@ export async function discoverSkills(forceRefresh = false): Promise<Map<string, 
     if (skillCache && !forceRefresh) return skillCache;
 
     const skillsPath = resolve(
-        process.env.SKILLS_PATH || '../Amomitto-Git/amomitto-grc/.agent/skills'
+        process.env.SKILLS_PATH || '../../Amomitto-Git/amomitto-grc/.agent/skills'
     );
 
     skillCache = new Map();

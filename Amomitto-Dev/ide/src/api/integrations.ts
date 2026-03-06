@@ -89,8 +89,8 @@ async function getVantaAccessToken(clientId: string, clientSecret: string): Prom
 
     const res = await fetch('https://api.vanta.com/oauth/token', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
             grant_type: 'client_credentials',
             client_id: clientId,
             client_secret: clientSecret,
@@ -100,6 +100,8 @@ async function getVantaAccessToken(clientId: string, clientSecret: string): Prom
 
     if (!res.ok) {
         const body = await res.text();
+        // Clear cache on failure so retry with different creds works
+        vantaTokenCache.delete(clientId);
         throw new Error(`Vanta OAuth ${res.status}: ${body.slice(0, 200)}`);
     }
 
@@ -122,22 +124,49 @@ export async function fetchVantaTests(engagementPath: string): Promise<{
     configured: boolean;
     error?: string;
 }> {
+    // Try CLIENT_SOURCES.yaml first, then fall back to .env
+    let clientId: string | undefined;
+    let clientSecret: string | undefined;
+
     const sources = await readClientSources(engagementPath);
     const grc = sources?.grc_platform;
 
-    if (grc?.tool !== 'vanta') {
-        return { tests: [], configured: false };
+    if (grc?.tool === 'vanta') {
+        clientId = grc.client_id || grc.org;
+        clientSecret = grc.client_secret;
+        // Only use api_token if it looks like a Vanta secret (starts with vcs_)
+        if (!clientSecret && grc.api_token?.startsWith('vcs_')) {
+            clientSecret = grc.api_token;
+        }
     }
 
-    // Accept both naming conventions:
-    // Preferred: client_id / client_secret
-    // Legacy:    org (as client_id) / api_token (as client_secret)
-    const clientId = grc.client_id || grc.org;
-    const clientSecret = grc.client_secret || grc.api_token;
+    // Fallback: read from .env if YAML didn't provide valid Vanta creds
+    if (!clientId || !clientSecret) {
+        try {
+            const envContent = await readFile(resolve(engagementPath, '.env'), 'utf-8');
+            const envVars: Record<string, string> = {};
+            for (const line of envContent.split('\n')) {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed.startsWith('#')) continue;
+                const eqIdx = trimmed.indexOf('=');
+                if (eqIdx === -1) continue;
+                const key = trimmed.slice(0, eqIdx).trim();
+                let value = trimmed.slice(eqIdx + 1).trim();
+                if ((value.startsWith('"') && value.endsWith('"')) ||
+                    (value.startsWith("'") && value.endsWith("'"))) {
+                    value = value.slice(1, -1);
+                }
+                envVars[key] = value;
+            }
+            clientId = clientId || envVars['VANTA_CLIENT_ID'] || envVars['VANTA_ORG_ID'];
+            clientSecret = clientSecret || envVars['VANTA_CLIENT_SECRET'] || envVars['VANTA_API_TOKEN'] || envVars['VANTA_API_KEY'];
+        } catch { /* no .env */ }
+    }
 
     if (!clientId || !clientSecret) {
         return { tests: [], configured: false };
     }
+
 
     try {
         const accessToken = await getVantaAccessToken(clientId!, clientSecret!);

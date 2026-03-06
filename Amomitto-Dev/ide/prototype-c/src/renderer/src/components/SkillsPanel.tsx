@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { api, type Manifest } from '../api';
 
 interface FileTreeNode {
@@ -109,7 +109,7 @@ function getFileColor(name: string): string {
     return '#6b7280';
 }
 
-function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, renameValue, onRenameStart, onRenameChange, onRenameCommit, onRenameCancel, newFileDir, newFileName, onNewFileChange, onNewFileCommit, onNewFileCancel }: {
+function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, renameValue, onRenameStart, onRenameChange, onRenameCommit, onRenameCancel, newFileDir, newFileName, onNewFileChange, onNewFileCommit, onNewFileCancel, onMoveFile, onCopyExternalFiles, onShowInFinder, onDeleteFile, contextMenu, onContextMenu, onCloseContextMenu, engagementPath }: {
     nodes: FileTreeNode[];
     depth: number;
     selectedFile: string | null;
@@ -125,8 +125,19 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
     onNewFileChange: (val: string) => void;
     onNewFileCommit: () => void;
     onNewFileCancel: () => void;
+    onMoveFile: (sourcePath: string, destDir: string) => void;
+    onCopyExternalFiles: (filePaths: string[], destDir: string) => void;
+    onShowInFinder: (path: string) => void;
+    onDeleteFile: (path: string) => void;
+    contextMenu: { x: number; y: number; path: string; name: string } | null;
+    onContextMenu: (e: React.MouseEvent, path: string, name: string) => void;
+    onCloseContextMenu: () => void;
+    engagementPath?: string;
 }) {
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+    const [dragOverDir, setDragOverDir] = useState<string | null>(null);
+    const dragCounterRef = useRef<Record<string, number>>({});
+    const expandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     return (
         <>
@@ -136,11 +147,58 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                     return (
                         <div key={node.path}>
                             <div
-                                className="flex items-center h-[22px] cursor-pointer hover:bg-white/[0.06] transition-colors"
+                                className={`flex items-center h-[28px] cursor-pointer transition-colors ${dragOverDir === node.path ? 'bg-accent/20 outline outline-1 outline-accent/40' : 'hover:bg-white/[0.06]'
+                                    }`}
                                 style={{ paddingLeft: `${8 + depth * 14}px` }}
                                 onClick={() => setExpanded(prev => ({ ...prev, [node.path]: !isOpen }))}
+                                onContextMenu={(e) => onContextMenu(e, node.path, node.name)}
+                                onDragEnter={(e) => {
+                                    e.preventDefault(); e.stopPropagation();
+                                    dragCounterRef.current[node.path] = (dragCounterRef.current[node.path] || 0) + 1;
+                                    e.dataTransfer.dropEffect = e.dataTransfer.types.includes('text/file-path') ? 'move' : 'copy';
+                                    setDragOverDir(node.path);
+                                    // Auto-expand folder after 600ms hover
+                                    if (!isOpen) {
+                                        if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
+                                        expandTimerRef.current = setTimeout(() => {
+                                            setExpanded(prev => ({ ...prev, [node.path]: true }));
+                                        }, 600);
+                                    }
+                                }}
+                                onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes('text/file-path') ? 'move' : 'copy'; }}
+                                onDragLeave={(e) => {
+                                    e.stopPropagation();
+                                    dragCounterRef.current[node.path] = (dragCounterRef.current[node.path] || 1) - 1;
+                                    if (dragCounterRef.current[node.path] <= 0) {
+                                        dragCounterRef.current[node.path] = 0;
+                                        setDragOverDir(null);
+                                        if (expandTimerRef.current) { clearTimeout(expandTimerRef.current); expandTimerRef.current = null; }
+                                    }
+                                }}
+                                onDrop={(e) => {
+                                    e.preventDefault(); e.stopPropagation();
+                                    dragCounterRef.current[node.path] = 0;
+                                    setDragOverDir(null);
+                                    if (expandTimerRef.current) { clearTimeout(expandTimerRef.current); expandTimerRef.current = null; }
+                                    // Internal file move
+                                    const src = e.dataTransfer.getData('text/file-path');
+                                    if (src && src !== node.path) {
+                                        onMoveFile(src, node.path);
+                                        setExpanded(prev => ({ ...prev, [node.path]: true }));
+                                        return;
+                                    }
+                                    // External files from Finder (use webUtils.getPathForFile)
+                                    const files = Array.from(e.dataTransfer.files);
+                                    if (files.length > 0) {
+                                        const paths = files.map(f => window.electronAPI?.getPathForFile(f) || '').filter(Boolean);
+                                        if (paths.length > 0) {
+                                            onCopyExternalFiles(paths, node.path);
+                                            setExpanded(prev => ({ ...prev, [node.path]: true }));
+                                        }
+                                    }
+                                }}
                             >
-                                <span className="text-[10px] text-text-tertiary mr-1.5 w-3 text-center">
+                                <span className="text-[13px] text-text-tertiary mr-1 w-4 text-center leading-none" style={{ fontFamily: 'system-ui' }}>
                                     {isOpen ? '▾' : '▸'}
                                 </span>
                                 <span className="text-[11px] text-text-secondary truncate" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}>
@@ -164,9 +222,18 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                                     onNewFileChange={onNewFileChange}
                                     onNewFileCommit={onNewFileCommit}
                                     onNewFileCancel={onNewFileCancel}
+                                    onMoveFile={onMoveFile}
+                                    onCopyExternalFiles={onCopyExternalFiles}
+                                    onShowInFinder={onShowInFinder}
+                                    onDeleteFile={onDeleteFile}
+                                    contextMenu={contextMenu}
+                                    onContextMenu={onContextMenu}
+                                    onCloseContextMenu={onCloseContextMenu}
+                                    engagementPath={engagementPath}
                                 />
-                            )}
-                        </div>
+                            )
+                            }
+                        </div >
                     );
                 }
 
@@ -193,6 +260,12 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                     <div
                         key={node.path}
                         className="flex items-center h-[22px] cursor-pointer transition-colors"
+                        draggable
+                        onDragStart={(e) => {
+                            e.dataTransfer.setData('text/file-path', node.path);
+                            e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onContextMenu={(e) => onContextMenu(e, node.path, node.name)}
                         style={{
                             paddingLeft: `${8 + depth * 14 + 16}px`,
                             background: isSelected ? 'rgba(74, 158, 255, 0.15)' : undefined,
@@ -211,22 +284,47 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
                     </div>
                 );
             })}
-            {/* Inline new file input — appears at this depth when newFileDir matches parent */}
-            {newFileDir && depth === 0 && (
-                <div className="flex items-center h-[22px]" style={{ paddingLeft: `${8 + depth * 14 + 16}px` }}>
-                    <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: '#4a9eff' }} />
-                    <input
-                        autoFocus
-                        value={newFileName}
-                        onChange={e => onNewFileChange(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') onNewFileCommit(); if (e.key === 'Escape') onNewFileCancel(); }}
-                        onBlur={() => { if (newFileName.trim()) onNewFileCommit(); else onNewFileCancel(); }}
-                        placeholder="filename.md"
-                        className="bg-transparent text-[11px] text-white outline-none border-b border-accent w-full placeholder:text-text-tertiary"
-                        style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}
-                    />
-                </div>
-            )}
+            {/* Inline new file input — appears inside the matching directory */}
+            {
+                nodes.map(node => {
+                    if (node.type === 'directory' && newFileDir === node.path) {
+                        return (
+                            <div key={`new-${node.path}`} className="flex items-center h-[22px]" style={{ paddingLeft: `${8 + (depth + 1) * 14 + 16}px` }}>
+                                <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: '#4a9eff' }} />
+                                <input
+                                    autoFocus
+                                    value={newFileName}
+                                    onChange={e => onNewFileChange(e.target.value)}
+                                    onKeyDown={e => { if (e.key === 'Enter') onNewFileCommit(); if (e.key === 'Escape') onNewFileCancel(); }}
+                                    onBlur={() => { if (newFileName.trim()) onNewFileCommit(); else onNewFileCancel(); }}
+                                    placeholder="filename.md"
+                                    className="bg-transparent text-[11px] text-white outline-none border-b border-accent w-full placeholder:text-text-tertiary"
+                                    style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}
+                                />
+                            </div>
+                        );
+                    }
+                    return null;
+                })
+            }
+            {/* New file at root level */}
+            {
+                newFileDir && engagementPath && newFileDir === engagementPath && depth === 0 && (
+                    <div className="flex items-center h-[22px]" style={{ paddingLeft: `${8 + depth * 14 + 16}px` }}>
+                        <span className="w-2 h-2 rounded-full shrink-0 mr-2" style={{ background: '#4a9eff' }} />
+                        <input
+                            autoFocus
+                            value={newFileName}
+                            onChange={e => onNewFileChange(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') onNewFileCommit(); if (e.key === 'Escape') onNewFileCancel(); }}
+                            onBlur={() => { if (newFileName.trim()) onNewFileCommit(); else onNewFileCancel(); }}
+                            placeholder="filename.md"
+                            className="bg-transparent text-[11px] text-white outline-none border-b border-accent w-full placeholder:text-text-tertiary"
+                            style={{ fontFamily: '-apple-system, BlinkMacSystemFont, monospace' }}
+                        />
+                    </div>
+                )
+            }
         </>
     );
 }
@@ -236,7 +334,7 @@ function FolderTreeView({ nodes, depth, selectedFile, onSelect, renamingPath, re
 export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTree, engagementPath }: Props) {
     const [dragOver, setDragOver] = useState(false);
     const [selectedFile, setSelectedFile] = useState<string | null>(null);
-    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; doc: string } | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; name: string } | null>(null);
 
     const [renamingPath, setRenamingPath] = useState<string | null>(null);
     const [renameValue, setRenameValue] = useState('');
@@ -264,15 +362,48 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
         setTimeout(() => onSelectDoc(fullPath), 300);
     };
 
-    // Drag-drop handler for documents
+    // Drag-drop handler for documents (external — from OS Finder)
     const handleDrop = async (e: React.DragEvent) => {
         e.preventDefault();
         setDragOver(false);
         const files = Array.from(e.dataTransfer.files);
-        for (const file of files) {
-            await api.addDoc(file.path);
+        if (files.length === 0) return;
+        const paths = files.map(f => window.electronAPI?.getPathForFile(f) || '').filter(Boolean);
+        if (paths.length > 0 && engagementPath) {
+            // Copy to engagement root
+            const result = await window.electronAPI?.copyFilesToDir(paths, engagementPath);
+            if (result?.success) onRefresh();
+        } else {
+            // Fallback: add to context
+            for (const file of files) {
+                await api.addDoc((file as any).path);
+            }
+            if (files.length > 0) onRefresh();
         }
-        if (files.length > 0) onRefresh();
+    };
+
+    // Internal move: file → directory
+    const handleMoveFile = async (sourcePath: string, destDir: string) => {
+        const ok = await window.electronAPI?.moveFile(sourcePath, destDir);
+        if (ok) onRefresh();
+    };
+
+    // External copy: Finder files → directory
+    const handleCopyExternalFiles = async (filePaths: string[], destDir: string) => {
+        const result = await window.electronAPI?.copyFilesToDir(filePaths, destDir);
+        if (result?.success) onRefresh();
+    };
+
+    // Delete file or folder (moves to Trash)
+    const handleDeleteFile = async (path: string) => {
+        const name = path.split('/').pop() || path;
+        if (!window.confirm(`Move "${name}" to Trash?`)) return;
+        const ok = await window.electronAPI?.trashItem(path);
+        if (ok) {
+            if (selectedFile === path) setSelectedFile(null);
+            onRefresh();
+        }
+        setContextMenu(null);
     };
 
     return (
@@ -336,6 +467,17 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                             onNewFileChange={setNewFileName}
                             onNewFileCommit={handleNewFileCommit}
                             onNewFileCancel={() => { setNewFileDir(null); setNewFileName(''); }}
+                            onMoveFile={handleMoveFile}
+                            onCopyExternalFiles={handleCopyExternalFiles}
+                            onShowInFinder={(path) => window.electronAPI?.showInFinder(path)}
+                            onDeleteFile={handleDeleteFile}
+                            contextMenu={contextMenu}
+                            onContextMenu={(e, path, name) => {
+                                e.preventDefault();
+                                setContextMenu({ x: e.clientX, y: e.clientY, path, name });
+                            }}
+                            onCloseContextMenu={() => setContextMenu(null)}
+                            engagementPath={engagementPath}
                         />
                     ) : (
                         <>
@@ -389,19 +531,42 @@ export default function SkillsPanel({ manifest, onRefresh, onSelectDoc, folderTr
                     onClick={() => setContextMenu(null)}
                 >
                     {[
-                        { label: 'Open in canvas', action: () => onSelectDoc(contextMenu.doc) },
-                        { label: 'Remove from context', action: async () => { await api.removeDoc(contextMenu.doc); onRefresh(); } },
-                        { label: 'Copy path', action: () => navigator.clipboard.writeText(contextMenu.doc) },
-                        { label: 'Reveal in Finder', action: () => window.electronAPI?.browserNavigate?.('', `file://${contextMenu.doc}`) },
+                        { label: 'Open in canvas', action: () => onSelectDoc(contextMenu.path) },
+                        { label: 'Reveal in Finder', action: () => window.electronAPI?.showInFinder(contextMenu.path) },
+                        // Show "New File" when right-clicking a directory
+                        ...(contextMenu.path && folderTree?.some(function findDir(n: any): boolean {
+                            if (n.path === contextMenu!.path && n.type === 'directory') return true;
+                            return n.children?.some(findDir) ?? false;
+                        }) ? [{
+                            label: 'New file here', action: () => {
+                                setNewFileDir(contextMenu.path);
+                                setNewFileName('');
+                                setContextMenu(null);
+                            }
+                        }] : []),
+                        {
+                            label: 'Rename', action: () => {
+                                setRenamingPath(contextMenu.path);
+                                setRenameValue(contextMenu.name);
+                                setContextMenu(null);
+                            }
+                        },
+                        { label: 'Copy path', action: () => navigator.clipboard.writeText(contextMenu.path) },
+                        { label: '---' },
+                        { label: 'Delete', action: () => handleDeleteFile(contextMenu.path), danger: true },
                     ].map((item, i) => (
-                        <button
-                            key={i}
-                            onClick={item.action}
-                            className="w-full text-left px-3 h-[26px] flex items-center text-[11px] text-text-primary hover:bg-white/[0.08] transition-colors"
-                            style={{ fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}
-                        >
-                            {item.label}
-                        </button>
+                        item.label === '---' ? (
+                            <div key={i} className="my-1 border-t border-white/[0.08]" />
+                        ) : (
+                            <button
+                                key={i}
+                                onClick={(item as any).action}
+                                className={`w-full text-left px-3 h-[26px] flex items-center text-[11px] hover:bg-white/[0.08] transition-colors ${(item as any).danger ? 'text-red-400' : 'text-text-primary'}`}
+                                style={{ fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}
+                            >
+                                {item.label}
+                            </button>
+                        )
                     ))}
                 </div>
             )}

@@ -132,17 +132,65 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc, onChatReferen
         }
     }, [tabs, activeTab]);
 
-    // Cmd+S to save
+    // Cmd+S to save, Cmd+L to chat about selection
     useEffect(() => {
         const handler = (e: KeyboardEvent) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 's') {
                 e.preventDefault();
                 saveCurrentTab();
             }
+            // Cmd+L — send selection to chat
+            if ((e.metaKey || e.ctrlKey) && e.key === 'l') {
+                e.preventDefault();
+                const tab = tabs.find(t => t.path === activeTab);
+                if (!tab || !onChatReference) return;
+
+                let text = '';
+                let startLine = 1;
+                let endLine = 1;
+
+                if (editMode && editorRef.current) {
+                    // Textarea: use selectionStart/selectionEnd
+                    const ta = editorRef.current;
+                    const start = ta.selectionStart;
+                    const end = ta.selectionEnd;
+                    if (start === end) return;
+                    text = ta.value.substring(start, end).trim();
+                    const before = ta.value.substring(0, start);
+                    startLine = (before.match(/\n/g) || []).length + 1;
+                    endLine = startLine + (text.match(/\n/g) || []).length;
+                } else {
+                    // Code view: use DOM selection
+                    const selection = window.getSelection();
+                    if (!selection || selection.isCollapsed) return;
+                    text = selection.toString().trim();
+                    if (codeRef.current) {
+                        const range = selection.getRangeAt(0);
+                        const pre = range.cloneRange();
+                        pre.selectNodeContents(codeRef.current);
+                        pre.setEnd(range.startContainer, range.startOffset);
+                        const textBefore = pre.toString();
+                        startLine = (textBefore.match(/\n/g) || []).length + 1;
+                        endLine = startLine + (text.match(/\n/g) || []).length;
+                    }
+                    selection.removeAllRanges();
+                }
+
+                if (!text || text.length < 3) return;
+                console.log('[CMD-L] Sending to chat:', { file: tab.filename, startLine, endLine, length: text.length });
+
+                onChatReference({
+                    path: tab.path,
+                    filename: tab.filename,
+                    startLine,
+                    endLine,
+                    selectedText: text,
+                });
+            }
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [saveCurrentTab]);
+    }, [saveCurrentTab, editMode, tabs, activeTab, onChatReference]);
 
     // Auto-focus editor when entering edit mode
     useEffect(() => {
@@ -253,20 +301,54 @@ export default function DocumentViewer({ selectedDoc, onSelectDoc, onChatReferen
                         <span className="text-[12px] text-text-tertiary">Loading...</span>
                     </div>
                 ) : currentTab && editMode && isTextEditable ? (
-                    /* Edit mode — plain textarea */
-                    <textarea
-                        ref={editorRef}
-                        value={currentTab.editContent ?? currentTab.content}
-                        onChange={e => {
-                            const val = e.target.value;
-                            setTabs(prev => prev.map(t =>
-                                t.path === currentTab.path ? { ...t, editContent: val, dirty: val !== t.content } : t
-                            ));
-                        }}
-                        className="w-full h-full bg-transparent text-[13px] text-text-secondary leading-relaxed resize-none outline-none border-none px-6 py-5"
-                        style={{ fontFamily: "'SF Mono', Menlo, monospace", minHeight: '100%' }}
-                        spellCheck={false}
-                    />
+                    /* Edit mode — textarea with line numbers */
+                    <div className="flex h-full">
+                        {/* Line number gutter */}
+                        <div
+                            className="code-gutter-col shrink-0 select-none text-right pr-3 pt-5 pb-5 overflow-hidden"
+                            style={{
+                                fontFamily: "'SF Mono', Menlo, monospace",
+                                fontSize: 13,
+                                lineHeight: '1.65',
+                                color: 'var(--text-tertiary)',
+                                width: 48,
+                                minWidth: 48,
+                                borderRight: '1px solid var(--glass-border)',
+                                userSelect: 'none',
+                            }}
+                            ref={(el) => {
+                                // Sync gutter scroll with textarea
+                                if (!el) return;
+                                const ta = editorRef.current;
+                                if (ta) {
+                                    ta.onscroll = () => { el.scrollTop = ta.scrollTop; };
+                                }
+                            }}
+                        >
+                            {(currentTab.editContent ?? currentTab.content).split('\n').map((_, i) => (
+                                <div key={i} style={{ height: '1.65em', paddingRight: 8 }}>{i + 1}</div>
+                            ))}
+                        </div>
+                        {/* Editor textarea */}
+                        <textarea
+                            ref={editorRef}
+                            value={currentTab.editContent ?? currentTab.content}
+                            onChange={e => {
+                                const val = e.target.value;
+                                setTabs(prev => prev.map(t =>
+                                    t.path === currentTab.path ? { ...t, editContent: val, dirty: val !== t.content } : t
+                                ));
+                            }}
+                            className="flex-1 bg-transparent text-[13px] text-text-secondary resize-none outline-none border-none px-4 py-5"
+                            style={{
+                                fontFamily: "'SF Mono', Menlo, monospace",
+                                lineHeight: '1.65',
+                                minHeight: '100%',
+                                tabSize: 4,
+                            }}
+                            spellCheck={false}
+                        />
+                    </div>
                 ) : currentTab && isPdf ? (
                     /* PDF viewer — Chromium built-in */
                     <iframe

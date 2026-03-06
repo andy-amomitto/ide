@@ -1,3 +1,5 @@
+import ThemeSwitcher from './ThemeSwitcher';
+
 interface Props {
     clientName: string;
     framework: string;
@@ -59,8 +61,10 @@ export default function WorkspaceBar({
                 </button>
             </div>
 
-            {/* Right: status */}
-            <div className="flex items-center gap-2 no-drag">
+            {/* Right: theme + status */}
+            <div className="flex items-center gap-3 no-drag">
+                <ThemeSwitcher />
+                <div className="w-px h-4 bg-white/[0.06]" />
                 <div className={backendLive ? 'dot-live' : 'dot-offline'} />
                 <span className="text-[11px] text-text-tertiary">
                     {backendLive ? 'Online' : 'Offline'}

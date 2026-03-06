@@ -3,11 +3,11 @@ export default {
     theme: {
         extend: {
             colors: {
-                accent: '#4a9eff',
-                'accent-hover': '#6bb3ff',
-                'text-primary': 'rgba(255, 255, 255, 0.95)',
-                'text-secondary': 'rgba(255, 255, 255, 0.55)',
-                'text-tertiary': 'rgba(255, 255, 255, 0.30)',
+                accent: 'var(--accent)',
+                'accent-hover': 'var(--accent)',
+                'text-primary': 'var(--text-primary)',
+                'text-secondary': 'var(--text-secondary)',
+                'text-tertiary': 'var(--text-tertiary)',
             },
         },
     },

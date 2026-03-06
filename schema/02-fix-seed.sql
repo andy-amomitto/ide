@@ -1,0 +1,17 @@
+INSERT INTO system_registry (name, vendor, category, subcategory, capabilities, aliases) VALUES
+('Okta', 'Okta, Inc.', 'identity_provider', 'workforce_identity', 
+ ARRAY['sso', 'mfa', 'provisioning', 'lifecycle'], ARRAY['Okta Workforce Identity Cloud']),
+('AWS', 'Amazon Web Services', 'cloud_provider', 'iaas', 
+ ARRAY['compute', 'storage', 'networking', 'iam'], ARRAY['Amazon Web Services', 'Amazon AWS']),
+('GitHub', 'Microsoft', 'scm', 'source_control', 
+ ARRAY['git', 'ci_cd', 'code_review', 'security_scanning'], ARRAY['GitHub Enterprise']),
+('Jira', 'Atlassian', 'project_management', 'issue_tracking',
+ ARRAY['ticketing', 'workflows', 'reporting'], ARRAY['Jira Software', 'Jira Cloud']),
+('Datadog', 'Datadog, Inc.', 'monitoring', 'observability',
+ ARRAY['apm', 'logs', 'metrics', 'security'], ARRAY[]::TEXT[]),
+('Vanta', 'Vanta, Inc.', 'grc', 'compliance_automation',
+ ARRAY['evidence_collection', 'policy_management', 'risk_assessment'], ARRAY[]::TEXT[]),
+('Slack', 'Salesforce', 'communication', 'messaging',
+ ARRAY['messaging', 'channels', 'integrations'], ARRAY['Slack Enterprise Grid']),
+('Google Workspace', 'Google', 'productivity', 'collaboration',
+ ARRAY['email', 'documents', 'calendar', 'drive'], ARRAY['G Suite', 'Google Cloud Identity']);

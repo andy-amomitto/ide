@@ -1,0 +1,108 @@
+{
+    "name": "amomitto-grc-workspace",
+    "displayName": "Amomitto GRC Workspace",
+    "description": "GRC analyst daily driver — workspace switching, skill invocation, context manifest, document-first defaults",
+    "version": "0.1.0",
+    "publisher": "amomitto",
+    "engines": {
+        "vscode": "^1.93.0"
+    },
+    "categories": [
+        "Other"
+    ],
+    "activationEvents": [
+        "workspaceContains:.amomitto/workspace.yaml"
+    ],
+    "main": "./out/extension.js",
+    "contributes": {
+        "commands": [
+            {
+                "command": "amomitto.loadSkill",
+                "title": "GRC: Load Skill"
+            },
+            {
+                "command": "amomitto.switchWorkspace",
+                "title": "GRC: Switch Workspace"
+            },
+            {
+                "command": "amomitto.refreshManifest",
+                "title": "GRC: Refresh Manifest"
+            },
+            {
+                "command": "amomitto.clearContext",
+                "title": "GRC: Clear Context"
+            }
+        ],
+        "viewsContainers": {
+            "activitybar": [
+                {
+                    "id": "amomitto-grc",
+                    "title": "GRC Context",
+                    "icon": "media/grc-icon.svg"
+                }
+            ]
+        },
+        "views": {
+            "amomitto-grc": [
+                {
+                    "type": "webview",
+                    "id": "amomitto.manifestPanel",
+                    "name": "Context Manifest"
+                }
+            ]
+        },
+        "configuration": {
+            "title": "Amomitto GRC",
+            "properties": {
+                "amomitto.apiEndpoint": {
+                    "type": "string",
+                    "default": "http://localhost:3000",
+                    "description": "URL of the Amomitto GRC backend API"
+                },
+                "amomitto.autoLoadSkills": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Automatically load skills based on workspace framework"
+                }
+            }
+        },
+        "chatParticipants": [
+            {
+                "id": "amomitto.grc",
+                "name": "grc",
+                "fullName": "GRC Analyst",
+                "description": "GRC Analyst — Amomitto Platform",
+                "isSticky": true,
+                "commands": [
+                    {
+                        "name": "load",
+                        "description": "Load a skill into context"
+                    },
+                    {
+                        "name": "manifest",
+                        "description": "Show current context manifest"
+                    },
+                    {
+                        "name": "clear",
+                        "description": "Clear all loaded skills"
+                    },
+                    {
+                        "name": "skills",
+                        "description": "List all available skills"
+                    }
+                ]
+            }
+        ]
+    },
+    "scripts": {
+        "compile": "tsc -p ./",
+        "watch": "tsc -watch -p ./",
+        "package": "vsce package",
+        "lint": "eslint src"
+    },
+    "devDependencies": {
+        "@types/node": "^20.0.0",
+        "@types/vscode": "^1.93.0",
+        "typescript": "^5.3.0"
+    }
+}

@@ -1,0 +1,21 @@
+routing:
+  default: anthropic
+  regulated_clients: bedrock
+  experimental: google
+
+task_overrides:
+  document_drafting: anthropic
+  retrieval_synthesis: anthropic
+  code_generation: anthropic
+
+models:
+  anthropic:
+    default: claude-sonnet-4-20250514
+    tasks:
+      document_drafting: claude-sonnet-4-20250514
+      retrieval_synthesis: claude-sonnet-4-20250514
+      code_generation: claude-sonnet-4-20250514
+  bedrock:
+    default: anthropic.claude-sonnet-4-20250514-v1:0
+  google:
+    default: gemini-2.0-flash

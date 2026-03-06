@@ -1,0 +1,12 @@
+tenant_id: firmscribe
+client_name: Firmscribe Inc
+framework: soc2
+phase: type2_preparation
+api_endpoint: http://localhost:3000
+bookmarks:
+  - name: Vanta
+    url: https://app.vanta.com
+  - name: AWS Console
+    url: https://console.aws.amazon.com
+  - name: Google Admin
+    url: https://admin.google.com

@@ -1,0 +1,9 @@
+{
+    "workbench.editorAssociations": {
+        "*.md": "vscode.markdown.preview.editor"
+    },
+    "editor.wordWrap": "on",
+    "editor.lineNumbers": "off",
+    "workbench.startupEditor": "none",
+    "workbench.editor.openSideBySideDirection": "down"
+}
